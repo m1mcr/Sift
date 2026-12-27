@@ -12,7 +12,7 @@ struct RemovalSheet: View {
         let count = selected.count + apps.count
         let size = selected.reduce(0) { $0 + $1.size } + apps.reduce(0) { $0 + $1.size }
         VStack(alignment: .leading, spacing: 12) {
-            Text(request.title).font(.title2.weight(.semibold))
+            Text(request.title).font(Theme.display(18)).fixedSize(horizontal: false, vertical: true)
             Text(request.note).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             List {
                 if !request.languages.isEmpty {
@@ -21,12 +21,11 @@ struct RemovalSheet: View {
                     }
                 }
                 if !request.items.isEmpty {
-                    Section(request.languages.isEmpty ? "" : "Files and folders") {
-                        ForEach(request.items) { item in line(item.path, tidy(item.path), item.size, Explanations.describe(item.path).advice) }
-                    }
+                    let rows = ForEach(request.items) { item in line(item.path, tidy(item.path), item.size, Explanations.describe(item.path).advice) }
+                    if request.languages.isEmpty { rows } else { Section("Files and folders") { rows } }
                 }
             }
-            .frame(minHeight: 160)
+            .quietHeaders().scrollContentBackground(.hidden).background(Theme.raised, in: RoundedRectangle(cornerRadius: 8)).frame(minHeight: 160)
             let kinds = selected.map { Explanations.describe($0.path).advice }.filter { $0 != .rebuildable }
             if !kinds.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
@@ -39,10 +38,10 @@ struct RemovalSheet: View {
                 Text("\(count) selected, \(bytes(size))").foregroundStyle(.secondary)
                 Spacer()
                 Button("Cancel") { model.request = nil }.keyboardShortcut(.cancelAction)
-                Button("Move to Trash") { model.confirmRemoval() }.buttonStyle(.borderedProminent).disabled(count == 0)
+                Button("Move to Trash") { model.confirmRemoval() }.buttonStyle(.main).disabled(count == 0)
             }
         }
-        .padding(20).frame(width: 700, height: 480)
+        .padding(20).frame(width: 700, height: 480).background(Theme.surface).tint(Theme.control)
     }
 
     private func line(_ id: String, _ title: String, _ size: Int64, _ advice: Advice) -> some View {
@@ -63,7 +62,7 @@ struct SweepRow: View {
     let full: Bool
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: full ? "sparkles" : "hare").foregroundStyle(.tint).frame(width: 22)
+            Image(systemName: full ? "sparkles" : "hare").foregroundStyle(Theme.accent).frame(width: 20)
             VStack(alignment: .leading, spacing: 2) {
                 Text(full ? "Full Sweep" : "Quick Sweep")
                 Text(full ? "Adds developer downloads, idle projects' build files and unused languages." : "Caches and logs. Good for every week or so.")
@@ -126,10 +125,9 @@ struct LanguagesPage: View {
                 if model.isCheckingLanguages { ProgressView().controlSize(.small) }
                 Button(model.isCheckingLanguages ? "Stop" : "Check Apps") { model.checkLanguages() }
             }
-            .padding(10)
-            Divider()
+            .strip(top: true)
             if apps.isEmpty {
-                ContentUnavailableView(model.isCheckingLanguages ? "Testing apps" : model.languages == nil ? "Remove languages you don't use" : "Nothing to remove", systemImage: "globe",
+                EmptyPage(model.isCheckingLanguages ? "Testing apps" : model.languages == nil ? "Remove languages you don't use" : "Nothing to remove",
                                        description: Text("Sift tests each app on a temporary copy first, and leaves alone any that need their language files."))
                     .frame(maxHeight: .infinity)
             } else {
@@ -137,6 +135,7 @@ struct LanguagesPage: View {
                     section("Safe to clean", apps.filter { $0.status == .ready })
                     section("Left alone", apps.filter { $0.status != .ready })
                 }
+                .quietHeaders()
                 SelectionBar(count: picked.count, size: picked.reduce(0) { $0 + $1.size }, isBusy: model.isRemoving) { model.askLanguages(picked) }
             }
         }
@@ -173,13 +172,13 @@ struct SelectionBar<Extra: View>: View {
     @ViewBuilder var extra: Extra
     var body: some View {
         HStack(spacing: 10) {
-            Text(count == 0 ? "Nothing selected" : "\(count) selected, \(bytes(size))").foregroundStyle(.secondary)
+            Text(count == 0 ? "Nothing selected" : "\(count) selected, \(bytes(size))").fontWeight(count == 0 ? .regular : .semibold).monospacedDigit().foregroundStyle(count == 0 ? .secondary : .primary)
             extra
             Spacer()
             if isBusy { ProgressView().controlSize(.small) }
-            Button("Review and Remove…", action: action).buttonStyle(.borderedProminent).disabled(count == 0 || isBusy)
+            Button("Review and Remove…", action: action).buttonStyle(.main).disabled(count == 0 || isBusy)
         }
-        .padding(.horizontal, 14).padding(.vertical, 10).background(.bar)
+        .strip()
     }
 }
 
@@ -209,6 +208,7 @@ struct CleanupPage: View {
                     }
                 }
             }
+            .quietHeaders()
             SelectionBar(count: picked.count, size: picked.reduce(0) { $0 + $1.size }, isBusy: model.isRemoving) {
                 model.ask("Clean up \(picked.count) items?", note: "Close any app whose files are listed here first.", items: picked.flatMap(\.parts))
             }
@@ -279,10 +279,9 @@ struct ExplorerPage: View {
                 Button("Home") { model.browse(NSHomeDirectory()) }.fixedSize()
                 Button("Whole Disk") { model.browse(Explorer.disk) }.fixedSize()
             }
-            .padding(10)
-            Divider()
+            .strip(top: true)
             if model.entries.isEmpty, !model.isMeasuring {
-                ContentUnavailableView("Nothing to show", systemImage: "folder", description: Text("This folder is empty, or macOS doesn't let Sift read it."))
+                EmptyPage("Nothing to show", description: Text("This folder is empty, or macOS doesn't let Sift read it."))
                     .frame(maxHeight: .infinity)
             } else {
                 List(model.entries.filter { model.matches($0.name) }) { row($0, largest) }
@@ -315,15 +314,13 @@ struct DuplicatesPage: View {
                 if model.isComparing { ProgressView().controlSize(.small) }
                 Button(model.isComparing ? "Stop" : "Find Duplicates") { model.findDuplicates() }.disabled(model.duplicateFolders.isEmpty || !model.hasFullAccess)
             }
-            .padding(10)
-            Divider()
+            .strip(top: true)
             if !model.hasFullAccess {
-                ContentUnavailableView("Full Disk Access needed", systemImage: "lock",
+                EmptyPage("Full Disk Access needed",
                                        description: Text("Without it, Sift can't read Documents, Downloads, Pictures and similar folders to compare files."))
                     .frame(maxHeight: .infinity)
             } else if groups.isEmpty {
-                ContentUnavailableView(model.isComparing ? "Comparing files" : model.duplicates == nil ? "Find identical files" : "No duplicates found",
-                                       systemImage: "doc.on.doc",
+                EmptyPage(model.isComparing ? "Comparing files" : model.duplicates == nil ? "Find identical files" : "No duplicates found",
                                        description: Text("Compares the full contents of files over 1 MB in the folders you tick. Files stored only in the cloud are skipped."))
                     .frame(maxHeight: .infinity)
             } else {
@@ -345,6 +342,7 @@ struct DuplicatesPage: View {
                         }
                     }
                 }
+                .quietHeaders()
                 SelectionBar(count: model.duplicateChosen.count, size: sizes, isBusy: model.isRemoving) {
                     let items = groups.flatMap { group in
                         group.paths.filter(model.duplicateChosen.contains).map { RemovalItem(path: $0, size: group.size) }
@@ -364,7 +362,7 @@ struct HistoryPage: View {
     var body: some View {
         VStack(spacing: 0) {
             if model.history.isEmpty {
-                ContentUnavailableView("Nothing removed yet", systemImage: "clock.arrow.circlepath",
+                EmptyPage("Nothing removed yet",
                                        description: Text("Items you remove with Sift appear here, and you can put them back until you empty the Trash."))
                     .frame(maxHeight: .infinity)
             } else {
@@ -389,7 +387,7 @@ struct HistoryPage: View {
                 Spacer()
                 Button("Open Trash") { Model.openTrash() }
             }
-            .padding(.horizontal, 14).padding(.vertical, 10).background(.bar)
+            .strip()
         }
     }
 }

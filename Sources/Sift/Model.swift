@@ -106,6 +106,7 @@ struct Notice: Identifiable {
     @Published var isScanning = false
     @Published var status = ""
     @Published var showsLabelHelp = false
+    @Published var columns = NavigationSplitViewVisibility.all
     @Published var search = ""
     @Published var hasFullAccess = ScanAccess.detectFullDiskAccess()
     @Published var diskTotal: Int64 = 0

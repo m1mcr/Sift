@@ -55,6 +55,12 @@ struct SiftApp: App {
                     Divider()
                     SweepButtons(model: model)
                 }
+                CommandMenu("Go") {
+                    ForEach(Array(Place.allCases.enumerated()), id: \.element) { index, place in
+                        if index < 9 { Button(place.rawValue) { model.place = place }.keyboardShortcut(KeyEquivalent(Character("\(index + 1)"))) }
+                        else { Button(place.rawValue) { model.place = place } }
+                    }
+                }
             }
     }
 }

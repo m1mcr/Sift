@@ -42,9 +42,9 @@ struct SettingsPage: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Section", selection: $tools.settingsPage) { ForEach(MacSettings.pages, id: \.self) { Text($0) } }
-                .pickerStyle(.segmented).labelsHidden().padding(10)
-            Divider()
+            TabStrip(items: MacSettings.pages, current: tools.settingsPage, title: { $0 }) { tools.settingsPage = $0 }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 4)
+            Theme.line.frame(height: 1)
             if tools.stored == nil {
                 ProgressView("Reading your settings").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -85,7 +85,7 @@ struct SettingsPage: View {
                     .help("Puts each setting back to how it was before Sift changed it")
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, 10).background(.bar)
+        .strip()
     }
 }
 
@@ -211,14 +211,14 @@ struct FindPage: View {
                 if tools.isSearching { ProgressView().controlSize(.small) }
                 Button(tools.isSearching ? "Stop" : "Find") { tools.find(access: model.access) }
             }
-            .padding(10)
-            Divider()
+            .strip(top: true)
             if let results = tools.results, !results.isEmpty {
                 List {
                     Section(results.count == 500 ? "First 500 results" : "\(results.count) results") { ForEach(results, id: \.self) { row($0) } }
                 }
+                .quietHeaders()
             } else {
-                ContentUnavailableView(tools.isSearching ? "Searching" : tools.results == nil ? "Find any file" : "Nothing found", systemImage: "magnifyingglass",
+                EmptyPage(tools.isSearching ? "Searching" : tools.results == nil ? "Find any file" : "Nothing found",
                                        description: Text(tools.searchHidden ? "Looks at every name, so it can take a while. Cloud folders are left out." : "Turn on “Hidden files too” to look in places Spotlight leaves out."))
                     .frame(maxHeight: .infinity)
             }

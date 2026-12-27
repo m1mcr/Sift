@@ -60,7 +60,7 @@ struct BrewPage: View {
     var body: some View {
         VStack(spacing: 0) {
             if Homebrew.tool == nil {
-                ContentUnavailableView("Homebrew isn't installed", systemImage: "mug", description: Text("Homebrew installs command-line tools and apps. This page appears when you have it.")).frame(maxHeight: .infinity)
+                EmptyPage("Homebrew isn't installed", description: Text("Homebrew installs command-line tools and apps. This page appears when you have it."))
             } else {
                 HStack {
                     if let report = brew.report { Text("\(report.packages.count) packages, \(bytes(report.packages.reduce(0) { $0 + $1.size }))").foregroundStyle(.secondary) }
@@ -68,10 +68,9 @@ struct BrewPage: View {
                     if brew.isLoading || brew.working != nil { ProgressView().controlSize(.small); Text(brew.working ?? "Reading").foregroundStyle(.secondary) }
                     Button("Check for Updates") { brew.run("Checking for updates", ["update"]) }.disabled(brew.working != nil)
                 }
-                .padding(10)
-                Divider()
+                .strip(top: true)
                 if let report = brew.report { list(report) } else {
-                    ContentUnavailableView(brew.problem == nil ? "Reading Homebrew" : "Homebrew couldn't be read", systemImage: "mug", description: Text(brew.problem ?? "")).frame(maxHeight: .infinity)
+                    EmptyPage(brew.problem == nil ? "Reading Homebrew" : "Homebrew couldn't be read", description: Text(brew.problem ?? ""))
                 }
                 if !brew.log.isEmpty {
                     Divider()
@@ -135,6 +134,7 @@ struct BrewPage: View {
                 }
             }
         }
+        .quietHeaders()
     }
 
     @ViewBuilder private func section(_ title: String, _ items: [BrewPackage], _ report: BrewReport) -> some View {
@@ -258,16 +258,16 @@ struct MonitorPage: View {
             VStack(alignment: .leading, spacing: 14) {
                 Label(state.text, systemImage: state.isFine ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").font(.headline).foregroundStyle(state.isFine ? .green : .orange)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 12)], spacing: 12) {
-                    card("Processor", percent(now.cpu), "Load \(now.load.formatted(.number.precision(.fractionLength(1))))", past.map(\.cpu), 1, .blue)
-                    card("Memory", percent(Double(now.memoryUsed) / Double(max(now.memoryTotal, 1))), "\(bytes(now.memoryUsed)) of \(bytes(now.memoryTotal)), swap \(bytes(now.swap))", past.map { Double($0.memoryUsed) / Double(max($0.memoryTotal, 1)) }, 1, now.pressure > 1 ? .orange : .green)
-                    if let gpu = now.gpu { card("Graphics", percent(gpu), "How busy the graphics chip is", past.map { $0.gpu ?? 0 }, 1, .purple) }
-                    card("Network", rate(now.received) + " ↓", rate(now.sent) + " ↑", traffic, max(traffic.max() ?? 0, 100_000), .teal)
-                    card("Disk", rate(now.read + now.written), "Read \(rate(now.read)), write \(rate(now.written))", disk, max(disk.max() ?? 0, 1_000_000), .indigo)
+                    card("Processor", percent(now.cpu), "Load \(now.load.formatted(.number.precision(.fractionLength(1))))", past.map(\.cpu), 1, Theme.accent)
+                    card("Memory", percent(Double(now.memoryUsed) / Double(max(now.memoryTotal, 1))), "\(bytes(now.memoryUsed)) of \(bytes(now.memoryTotal)), swap \(bytes(now.swap))", past.map { Double($0.memoryUsed) / Double(max($0.memoryTotal, 1)) }, 1, now.pressure > 1 ? .orange : Theme.accent)
+                    if let gpu = now.gpu { card("Graphics", percent(gpu), "How busy the graphics chip is", past.map { $0.gpu ?? 0 }, 1, Theme.accent) }
+                    card("Network", rate(now.received) + " ↓", rate(now.sent) + " ↑", traffic, max(traffic.max() ?? 0, 100_000), Theme.accent)
+                    card("Disk", rate(now.read + now.written), "Read \(rate(now.read)), write \(rate(now.written))", disk, max(disk.max() ?? 0, 1_000_000), Theme.accent)
                     if let chip = now.chipHeat {
-                        card("Temperature", degrees(chip), [now.storageHeat.map { "Storage \(degrees($0))" }, now.batteryHeat.map { "battery \(degrees($0))" }].compactMap { $0 }.joined(separator: ", "), past.map { $0.chipHeat ?? 0 }, 110, chip > 95 ? .red : .orange)
+                        card("Temperature", degrees(chip), [now.storageHeat.map { "Storage \(degrees($0))" }, now.batteryHeat.map { "battery \(degrees($0))" }].compactMap { $0 }.joined(separator: ", "), past.map { $0.chipHeat ?? 0 }, 110, chip > 95 ? .red : Theme.accent)
                     }
                     if let charge = now.battery {
-                        card("Battery", "\(charge)%" + (now.isCharging ? ", charging" : ""), [now.batteryHealth.map { "Health about \($0)%" }, now.cycles.map { "\($0) cycles" }, nil].compactMap { $0 }.joined(separator: ", "), past.map { Double($0.battery ?? 0) }, 100, .mint)
+                        card("Battery", "\(charge)%" + (now.isCharging ? ", charging" : ""), [now.batteryHealth.map { "Health about \($0)%" }, now.cycles.map { "\($0) cycles" }, nil].compactMap { $0 }.joined(separator: ", "), past.map { Double($0.battery ?? 0) }, 100, Theme.accent)
                     }
                 }
                 if let devices = monitor.bluetooth, !devices.isEmpty {
@@ -306,11 +306,12 @@ struct MonitorPage: View {
     private func card(_ title: String, _ value: String, _ detail: String, _ values: [Double], _ top: Double, _ color: Color) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title).font(.callout).foregroundStyle(.secondary)
-            Text(value).font(.title2.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+            Text(value).font(Theme.display(18)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
             Sparkline(values: values, top: top, color: color)
             Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
         }
-        .padding(12).frame(maxWidth: .infinity, alignment: .leading).background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
+        .padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Theme.raised, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.line))
         .accessibilityElement(children: .combine)
     }
 }
