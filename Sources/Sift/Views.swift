@@ -5,118 +5,132 @@ struct RootView: View {
     @ObservedObject var model: Model
 
     var body: some View {
+        let page = model.page ?? .overview
         NavigationSplitView {
-            List(selection: $model.page) {
-                ForEach(Page.groups, id: \.0) { title, pages in
+            List(selection: $model.place) {
+                ForEach(Place.groups, id: \.0) { title, places in
                     Section(title) {
-                        ForEach(pages) { page in
-                            Label(page.rawValue, systemImage: page.symbol).badge(badge(page)).tag(page)
+                        ForEach(places) { place in
+                            Label(place.rawValue, systemImage: place.symbol).badge(badge(place)).tag(place)
                         }
                     }
                 }
             }
-            .navigationSplitViewColumnWidth(min: 190, ideal: 215)
+            .navigationSplitViewColumnWidth(min: 180, ideal: 205)
         } detail: {
-            VStack(spacing: 0) {
-                if !model.hasFullAccess { AccessBanner(model: model) }
-                content
-                if model.isScanning || model.isCheckingLanguages { ScanBar(model: model) }
-            }
-            .navigationTitle((model.page ?? .overview).rawValue)
-            .toolbar {
-                Button { model.isScanning ? model.cancel() : model.scan() } label: {
-                    Label(model.isScanning ? "Stop" : "Scan", systemImage: model.isScanning ? "stop.fill" : "arrow.clockwise")
-                        .labelStyle(.titleAndIcon)
+            detail(page)
+                .navigationTitle(page.place.rawValue)
+                .toolbar {
+                    if page.showsLabels { LabelHelp(model: model) }
+                    if page == .cleanup {
+                        Menu { SweepButtons(model: model) } label: { Label("Sweep", systemImage: "sparkles").labelStyle(.titleAndIcon) }
+                            .help("Clean the usual things in one go. You review the list first.")
+                    }
+                    if page.usesScan || model.isScanning {
+                        Button { model.isScanning ? model.cancel() : model.scan() } label: {
+                            Label(model.isScanning ? "Stop" : "Scan", systemImage: model.isScanning ? "stop.fill" : "arrow.clockwise")
+                                .labelStyle(.titleAndIcon)
+                        }
+                        .help(model.isScanning ? "Stop and keep the previous results" : "Look again. Scanning changes nothing.")
+                    }
                 }
-                .keyboardShortcut("r")
-            }
         }
         .sheet(item: $model.request) { RemovalSheet(model: model, request: $0) }
         .alert(item: $model.notice) { Alert(title: Text($0.title), message: Text($0.message)) }
-        .searchable(text: $model.search, prompt: "Filter by name")
         .frame(minWidth: 820, minHeight: 540)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshDisk()
         }
     }
 
-    private func badge(_ page: Page) -> Text? {
-        switch page {
-        case .overview, .explorer, .maintenance, .history, .settings, .find, .tools, .info, .brew, .monitor: nil
-        case .languages: model.languages.map { Text(bytes($0.filter { model.canClean($0) }.reduce(0) { $0 + $1.size })) }
-        case .cleanup: model.clean.map { Text(bytes($0.reduce(0) { $0 + $1.size })) }
-        case .duplicates: model.duplicates.map { Text("\($0.count)") }
-        case .apps: model.bloat.map { Text("\($0.apps.filter { $0.verdict != .fine }.count)") }
-        case .leftovers: model.bloat.map { Text("\($0.leftovers.count)") }
-        case .background: model.bloat.map { Text("\($0.background.count)") }
-        case .hidden: model.hidden.map { Text(bytes($0.total)) }
+    /// The filter box appears only on pages it works on.
+    @ViewBuilder private func detail(_ page: Page) -> some View {
+        if page.canFilter { frame(page).searchable(text: $model.search, prompt: "Filter by name") } else { frame(page) }
+    }
+
+    private func frame(_ page: Page) -> some View {
+        VStack(spacing: 0) {
+            if !model.hasFullAccess { AccessBanner() }
+            if page.place.pages.count > 1 {
+                Picker("Page", selection: Binding { page } set: { model.page = $0 }) {
+                    ForEach(page.place.pages) { Text(tabTitle($0)).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize().padding(.vertical, 10).frame(maxWidth: .infinity)
+                Divider()
+            }
+            content(page)
+            if model.isScanning || model.isCheckingLanguages { ScanBar(model: model) }
         }
     }
 
-    @ViewBuilder private var content: some View {
-        if model.page == .languages {
-            LanguagesPage(model: model)
-        } else if model.page == .explorer {
-            ExplorerPage(model: model)
-        } else if model.page == .duplicates {
-            DuplicatesPage(model: model)
-        } else if model.page == .maintenance {
-            MaintenancePage(model: model)
-        } else if model.page == .settings {
-            SettingsPage(model: model, tools: model.tools)
-        } else if model.page == .brew {
-            BrewPage(model: model, brew: model.brew)
-        } else if model.page == .monitor {
-            MonitorPage(model: model, monitor: model.monitor)
-        } else if model.page == .find {
-            FindPage(model: model, tools: model.tools)
-        } else if model.page == .tools {
-            FileToolsPage(tools: model.tools)
-        } else if model.page == .info {
-            InfoPage(tools: model.tools)
-        } else if model.page == .history {
-            HistoryPage(model: model)
-        } else if let bloat = model.bloat, let hidden = model.hidden {
-            switch model.page ?? .overview {
-            case .cleanup: CleanupPage(model: model, items: model.clean ?? [])
-            case .apps: AppsPage(model: model, apps: bloat.apps)
-            case .leftovers: LeftoversPage(model: model, items: bloat.leftovers)
-            case .background: BackgroundPage(model: model, items: bloat.background)
-            case .hidden: HiddenPage(model: model, report: hidden)
-            default: OverviewPage(model: model, bloat: bloat, hidden: hidden)
-            }
-        } else {
-            ContentUnavailableView {
-                Label(model.isScanning ? "Scanning your Mac" : "Ready to scan", systemImage: "magnifyingglass")
-            } description: {
-                Text("Sift finds what is using your space and helps you remove it. Scanning changes nothing, and what you clean from the results goes to the Trash first.")
-            } actions: {
-                if !model.isScanning {
-                    VStack(spacing: 20) {
-                        Button("Scan this Mac") { model.scan() }.buttonStyle(.borderedProminent).controlSize(.large)
-                        SweepCards(model: model).frame(width: 520).multilineTextAlignment(.leading)
-                    }
+    private func badge(_ place: Place) -> Text? {
+        switch place {
+        case .cleanup: model.clean.map { Text(bytes($0.reduce(0) { $0 + $1.size })) }
+        case .duplicates: model.duplicates.map { Text("\($0.count)") }
+        case .apps: model.bloat.map { Text("\($0.apps.filter { $0.verdict != .fine }.count)") }
+        default: nil
+        }
+    }
+
+    private func tabTitle(_ page: Page) -> String {
+        let count: String? = switch page {
+        case .leftovers: model.bloat.map { "\($0.leftovers.count)" }
+        case .background: model.bloat.map { "\($0.background.count)" }
+        case .languages: model.languages.map { bytes($0.filter { model.canClean($0) }.reduce(0) { $0 + $1.size }) }
+        case .hidden: model.hidden.map { bytes($0.total) }
+        default: nil
+        }
+        return page.tab + (count.map { " (\($0))" } ?? "")
+    }
+
+    @ViewBuilder private func content(_ page: Page) -> some View {
+        switch page {
+        case .overview: OverviewPage(model: model)
+        case .languages: LanguagesPage(model: model)
+        case .explorer: ExplorerPage(model: model)
+        case .duplicates: DuplicatesPage(model: model)
+        case .maintenance: MaintenancePage(model: model)
+        case .settings: SettingsPage(model: model, tools: model.tools)
+        case .brew: BrewPage(model: model, brew: model.brew)
+        case .monitor: MonitorPage(model: model, monitor: model.monitor)
+        case .find: FindPage(model: model, tools: model.tools)
+        case .tools: FileToolsPage(tools: model.tools)
+        case .info: InfoPage(tools: model.tools)
+        case .history: HistoryPage(model: model)
+        case .cleanup, .apps, .leftovers, .background, .hidden:
+            if let bloat = model.bloat, let hidden = model.hidden {
+                switch page {
+                case .cleanup: CleanupPage(model: model, items: model.clean ?? [])
+                case .apps: AppsPage(model: model, apps: bloat.apps)
+                case .leftovers: LeftoversPage(model: model, items: bloat.leftovers)
+                case .background: BackgroundPage(model: model, items: bloat.background)
+                default: HiddenPage(model: model, report: hidden)
                 }
+            } else {
+                ContentUnavailableView {
+                    Label(model.isScanning ? "Scanning your Mac" : "Scan to see this", systemImage: page.symbol)
+                } description: {
+                    Text(model.isScanning ? "This can take a minute." : "Scanning changes nothing.")
+                } actions: {
+                    if !model.isScanning { Button("Scan this Mac") { model.scan() }.buttonStyle(.borderedProminent) }
+                }
+                .frame(maxHeight: .infinity)
             }
-            .frame(maxHeight: .infinity)
         }
     }
 }
 
 struct AccessBanner: View {
-    let model: Model
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Image(systemName: "lock.fill").foregroundStyle(.orange)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Limited scan").font(.headline)
-                Text("Protected folders are skipped, so totals are too low, and macOS may still ask about some folders. To fix both, turn on Full Disk Access for Sift, then reopen it.")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
+            Text("**Limited scan.** Protected folders are skipped, so totals are too low. Turn on Full Disk Access for Sift, then reopen it.")
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+                .help("Until then, macOS may also ask about some folders.")
             Spacer()
             Button("Open Settings") { Model.openPrivacySettings() }
         }
-        .padding(12)
+        .padding(.horizontal, 14).padding(.vertical, 9)
         .background(.orange.opacity(0.1))
     }
 }
@@ -126,10 +140,10 @@ struct ScanBar: View {
     var body: some View {
         HStack(spacing: 8) {
             ProgressView().controlSize(.small)
-            Text(model.status).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            Text(model.isScanning ? "Scanning your Mac…" : "Testing apps for unused languages…").font(.callout).foregroundStyle(.secondary)
             Spacer()
         }
-        .padding(.horizontal, 14).padding(.vertical, 8).background(.bar)
+        .padding(.horizontal, 14).padding(.vertical, 8).background(.bar).help(model.status)
     }
 }
 
@@ -137,52 +151,66 @@ struct ScanBar: View {
 
 struct OverviewPage: View {
     @ObservedObject var model: Model
-    let bloat: BloatReport
-    let hidden: HiddenReport
 
     var body: some View {
-        let flagged = bloat.apps.filter { $0.verdict == .likely }
-        let used = model.diskTotal - model.diskFree
-        ScrollView {
-            VStack(alignment: .leading, spacing: 26) {
+        let used = max(model.diskTotal - model.diskFree, 0)
+        Form {
+            Section {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("\(bytes(hidden.total)) in hidden files").font(.largeTitle.weight(.semibold))
-                    ProgressView(value: Double(min(hidden.total, used)), total: Double(max(model.diskTotal, 1)))
-                    Text("\(bytes(used)) used, \(bytes(model.diskFree)) free of \(bytes(model.diskTotal)). The bar shows the hidden share of the disk.")
-                        .foregroundStyle(.secondary)
+                    Text("\(bytes(model.diskFree)) free").font(.title.weight(.semibold))
+                    ProgressView(value: Double(used), total: Double(max(model.diskTotal, 1))).accessibilityLabel("Disk used")
+                    Text("\(bytes(used)) used of \(bytes(model.diskTotal))").foregroundStyle(.secondary)
                 }
-                SweepCards(model: model)
-                VStack(spacing: 0) {
-                    link(.cleanup, "Caches, logs and old build files", bytes((model.clean ?? []).reduce(0) { $0 + $1.size }))
-                    Divider()
-                    link(.apps, "\(flagged.count) apps look like bloat", bytes(flagged.reduce(0) { $0 + $1.totalSize }))
-                    Divider()
-                    link(.leftovers, "Possible leftovers from removed apps: \(bloat.leftovers.count)", bytes(bloat.leftovers.reduce(0) { $0 + $1.size }))
-                    Divider()
-                    link(.background, "\(bloat.background.count) background items, \(bloat.background.filter(\.isBroken).count) broken", "")
-                }
-                .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Where hidden space goes").font(.title3.weight(.semibold))
-                    ForEach(hidden.groups) { group in
-                        LabeledContent(group.area.rawValue) { Text(bytes(group.size)).monospacedDigit() }
+                .padding(.vertical, 4)
+            }
+            Section("Clean in one go") {
+                SweepRow(model: model, full: false)
+                SweepRow(model: model, full: true)
+            }
+            if let bloat = model.bloat, let hidden = model.hidden {
+                results(bloat, hidden)
+            } else {
+                Section("What's using your space") {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(model.isScanning ? "Scanning your Mac" : "Scan to see what you can remove")
+                            Text("Scanning changes nothing, and what you clean from the results goes to the Trash first.").font(.callout).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if model.isScanning { ProgressView().controlSize(.small) }
+                        else { Button("Scan this Mac") { model.scan() }.buttonStyle(.borderedProminent) }
                     }
                 }
-                ScanNotes(report: hidden)
             }
-            .padding(24).frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
         }
+        .formStyle(.grouped)
     }
 
-    private func link(_ page: Page, _ title: String, _ size: String) -> some View {
+    @ViewBuilder private func results(_ bloat: BloatReport, _ hidden: HiddenReport) -> some View {
+        let flagged = bloat.apps.filter { $0.verdict == .likely }, broken = bloat.background.filter(\.isBroken).count
+        Section("What you can remove") {
+            link(.cleanup, "Caches, logs and old build files", bytes((model.clean ?? []).reduce(0) { $0 + $1.size }))
+            link(.apps, flagged.count == 1 ? "1 app looks like bloat" : "\(flagged.count) apps look like bloat", bytes(flagged.reduce(0) { $0 + $1.totalSize }))
+            link(.leftovers, "Possible leftovers from removed apps: \(bloat.leftovers.count)", bytes(bloat.leftovers.reduce(0) { $0 + $1.size }))
+            link(.background, "Background items: \(bloat.background.count)", broken == 0 ? "" : "\(broken) broken")
+        }
+        Section {
+            link(.hidden, "All hidden files", bytes(hidden.total))
+            ForEach(hidden.groups) { group in
+                LabeledContent(group.area.rawValue) { Text(bytes(group.size)).monospacedDigit() }
+            }
+        } header: { Text("Where hidden space goes") } footer: { ScanNotes(report: hidden).frame(maxWidth: .infinity, alignment: .leading) }
+    }
+
+    private func link(_ page: Page, _ title: String, _ value: String) -> some View {
         Button { model.page = page } label: {
             HStack {
                 Label(title, systemImage: page.symbol)
                 Spacer()
-                Text(size).monospacedDigit().foregroundStyle(.secondary)
+                Text(value).monospacedDigit().foregroundStyle(.secondary)
                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
             }
-            .padding(12).contentShape(Rectangle())
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -214,31 +242,58 @@ struct ScanNotes: View {
 
 // MARK: Lists
 
-struct Row<Icon: View, Detail: View>: View {
-    let title: String
-    let size: String
+/// The same buttons, in the same order and columns, at the end of every row.
+struct RowActions: View {
+    let name: String
     let path: String
+    /// Why Sift won't remove it. Shows a lock in place of the bin.
+    var refusal: String?
+    var remove: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button { Model.reveal(path) } label: { Image(systemName: "folder").frame(width: 18) }
+                .help("Show in Finder").accessibilityLabel("Show \(name) in Finder")
+            if let refusal {
+                Image(systemName: "lock.fill").foregroundStyle(.tertiary).frame(width: 18).help("Sift won't remove this. \(refusal).")
+                    .accessibilityLabel("\(name) can't be removed. \(refusal)")
+            } else if let remove {
+                Button(action: remove) { Image(systemName: "trash").frame(width: 18) }
+                    .help("Remove…").accessibilityLabel("Remove \(name)")
+            }
+        }
+        .buttonStyle(.borderless).foregroundStyle(.secondary)
+    }
+}
+
+struct SizeText: View {
+    let size: Int64
+    var body: some View { Text(bytes(size)).monospacedDigit().frame(minWidth: 72, alignment: .trailing) }
+}
+
+struct Row<Icon: View, Detail: View, Extra: View>: View {
+    let title: String
+    var size: Int64?
+    let path: String
+    var refusal: String?
     var remove: (() -> Void)?
     @ViewBuilder let icon: Icon
     @ViewBuilder let detail: Detail
+    @ViewBuilder let extra: Extra
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            icon.frame(width: 32, height: 32)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.body.weight(.medium))
+        HStack(spacing: 12) {
+            icon.frame(width: 28, height: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
                 detail.font(.callout).foregroundStyle(.secondary)
             }
             Spacer(minLength: 12)
-            Text(size).monospacedDigit()
-            Button { Model.reveal(path) } label: { Image(systemName: "folder") }
-                .buttonStyle(.borderless).help("Show in Finder").accessibilityLabel("Show \(title) in Finder")
-            if let remove {
-                Button(action: remove) { Image(systemName: "trash") }
-                    .buttonStyle(.borderless).help("Remove…").accessibilityLabel("Remove \(title)")
-            }
+            if let size { SizeText(size: size) }
+            extra
+            RowActions(name: title, path: path, refusal: refusal, remove: remove)
         }
-        .padding(.vertical, 5)
+        .padding(.vertical, 4)
         .contextMenu {
             Button("Show in Finder") { Model.reveal(path) }
             Button("Copy Path") { Model.copy(path) }
@@ -257,15 +312,15 @@ struct AppsPage: View {
                 if !group.isEmpty {
                     Section("\(verdict.title) (\(group.count))") {
                         ForEach(group) { app in
-                            Row(title: app.name, size: bytes(app.totalSize), path: app.path,
-                                remove: model.isProtected(path: app.path, id: app.bundleID) ? nil : { uninstall(app) }) {
+                            let isProtected = model.isProtected(path: app.path, id: app.bundleID)
+                            Row(title: app.name, size: app.totalSize, path: app.path, refusal: isProtected ? "You protected \(app.name)" : nil,
+                                remove: isProtected ? nil : { uninstall(app) }) {
                                 Image(nsImage: NSWorkspace.shared.icon(forFile: app.path)).resizable()
                             } detail: {
                                 ForEach(app.reasons, id: \.self) { Text($0).foregroundStyle(.primary) }
-                                HStack(spacing: 6) {
-                                    Text(summary(app))
-                                    ProtectButton(model: model, name: app.name, path: app.path, bundleID: app.bundleID)
-                                }
+                                Text(summary(app))
+                            } extra: {
+                                ProtectButton(model: model, name: app.name, path: app.path, bundleID: app.bundleID)
                             }
                         }
                     }
@@ -296,9 +351,9 @@ struct LeftoversPage: View {
             ContentUnavailableView("No leftovers found", systemImage: "checkmark.circle").frame(maxHeight: .infinity)
         } else {
             List {
-                Section("Named after apps that Sift can't find on this Mac. Check each one, since command-line tools also use these names.") {
+                Section {
                     ForEach(items.filter { model.matches($0.bundleID) }) { item in
-                        Row(title: item.bundleID, size: bytes(item.size), path: item.paths[0], remove: {
+                        Row(title: item.bundleID, size: item.size, path: item.paths[0], remove: {
                             model.ask("Remove leftovers from \(item.bundleID)?", note: "Only do this if you no longer use the app.", items: item.items)
                         }) {
                             Image(systemName: "shippingbox").font(.title2).foregroundStyle(.secondary)
@@ -309,9 +364,9 @@ struct LeftoversPage: View {
                                     SafetyBadge(advice: Explanations.describe(path).advice)
                                 }
                             }
-                        }
+                        } extra: {}
                     }
-                }
+                } header: { ListNote("From apps Sift can't find on this Mac. Check each one, since command-line tools use these names too.") }
             }
         }
     }
@@ -322,20 +377,20 @@ struct BackgroundPage: View {
     let items: [BackgroundItem]
     var body: some View {
         List {
-            Section("Programs that macOS can start without you opening them") {
+            Section {
                 ForEach(items.filter { model.matches($0.label) }) { item in
-                    Row(title: item.label, size: "", path: item.path, remove: item.isSystemWide ? nil : {
+                    Row(title: item.label, path: item.path, refusal: item.isSystemWide ? "It runs for everyone on this Mac" : nil, remove: item.isSystemWide ? nil : {
                         model.ask("Remove \(item.label)?", note: "It stops starting automatically after you next log in. Its app may add it again.", items: [RemovalItem(path: item.path, size: 4096)])
                     }) {
                         Image(systemName: item.isBroken ? "exclamationmark.triangle.fill" : "gearshape")
                             .font(.title2).foregroundStyle(item.isBroken ? .orange : .secondary)
                     } detail: {
                         if item.isBroken { Text("Broken: its program no longer exists").foregroundStyle(.primary) }
-                        Text(item.program.map(tidy) ?? "No program listed")
+                        Text(item.program.map(tidy) ?? "No program listed").lineLimit(1).truncationMode(.middle).help(item.program ?? "")
                         Text(item.isSystemWide ? "Runs for everyone on this Mac" : "Runs for your account")
-                    }
+                    } extra: {}
                 }
-            }
+            } header: { ListNote("Programs that macOS can start without you opening them.") }
         }
     }
 }
@@ -367,11 +422,28 @@ struct SafetyBadge: View {
     }
 }
 
-struct SafetyKey: View {
+/// What each label means, one click away instead of under every list.
+struct LabelHelp: View {
+    @ObservedObject var model: Model
     var body: some View {
-        HStack(spacing: 16) { ForEach(Advice.allCases, id: \.self) { SafetyBadge(advice: $0) }; Spacer() }
-            .padding(.horizontal, 14).padding(.vertical, 7).background(.bar)
+        Button { model.showsLabelHelp.toggle() } label: { Label("What the labels mean", systemImage: "questionmark.circle") }
+            .help("What the labels mean")
+            .popover(isPresented: $model.showsLabelHelp, arrowEdge: .bottom) {
+                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
+                    ForEach(Advice.allCases, id: \.self) { advice in
+                        GridRow { SafetyBadge(advice: advice); Text(advice.meaning).font(.callout) }
+                    }
+                }
+                .padding(16)
+            }
     }
+}
+
+/// One plain line above a list.
+struct ListNote: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View { Text(text).font(.callout).fontWeight(.regular).foregroundStyle(.secondary).textCase(nil) }
 }
 
 struct HiddenPage: View {
@@ -379,52 +451,63 @@ struct HiddenPage: View {
     let report: HiddenReport
 
     var body: some View {
-        VStack(spacing: 0) {
-            List {
-                ForEach(report.groups) { group in
-                    Section("\(group.area.rawValue): \(bytes(group.size))") {
-                        ForEach(group.items.filter { model.matches($0.path) }) { HiddenRow(model: model, node: $0) }
-                        if group.smallItemsCount > 0, model.search.isEmpty {
-                            LabeledContent("\(group.smallItemsCount.formatted()) other small files", value: bytes(group.smallItemsSize))
-                                .foregroundStyle(.secondary)
-                        }
+        List {
+            ForEach(report.groups) { group in
+                Section("\(group.area.rawValue): \(bytes(group.size))") {
+                    ForEach(group.items.filter { model.matches($0.path) }) { node in
+                        FileRow(model: model, path: node.path, name: node.name, isFolder: node.isDirectory, size: node.size)
+                    }
+                    if group.smallItemsCount > 0, model.search.isEmpty {
+                        LabeledContent("\(group.smallItemsCount.formatted()) other small files", value: bytes(group.smallItemsSize))
+                            .foregroundStyle(.secondary)
                     }
                 }
-                ScanNotes(report: report)
             }
-            SafetyKey()
+            ScanNotes(report: report)
         }
     }
 }
 
-struct HiddenRow: View {
+/// One file or folder, the same in Folder Sizes, Find and Hidden Files.
+struct FileRow: View {
     let model: Model
-    let node: HiddenNode
+    let path: String
+    let name: String
+    let isFolder: Bool
+    var size: Int64?
+    /// Share of the biggest item, drawn as a bar.
+    var share: Double?
+    /// Replaces the description, for search results.
+    var place: String?
+    var refusal: String?
+    var remove: (() -> Void)?
+
     var body: some View {
-        let note = Explanations.describe(node.path)
+        let note = Explanations.describe(path)
         HStack(spacing: 10) {
-            Button { model.browse(node.path) } label: {
+            Button { model.browse(isFolder ? path : (path as NSString).deletingLastPathComponent) } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: node.isDirectory ? "folder.fill" : "doc.fill").foregroundStyle(node.isDirectory ? .blue : .secondary)
+                    Image(systemName: isFolder ? "folder.fill" : "doc").foregroundStyle(isFolder ? .blue : .secondary).frame(width: 20)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(node.name)
-                        Text(note.text).font(.caption).foregroundStyle(.secondary)
+                        Text(name).lineLimit(1).truncationMode(.middle)
+                        Text(place ?? note.text).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(place == nil ? .tail : .middle)
                     }
                     Spacer(minLength: 12)
-                    SafetyBadge(advice: note.advice)
-                    Text(bytes(node.size)).monospacedDigit().frame(minWidth: 76, alignment: .trailing)
-                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary).opacity(node.isDirectory ? 1 : 0)
+                    SafetyBadge(advice: note.advice).frame(width: 112, alignment: .leading)
+                    if let share { ProgressView(value: min(max(share, 0), 1)).frame(width: 70).accessibilityHidden(true) }
+                    if let size { SizeText(size: size) }
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary).opacity(isFolder ? 1 : 0)
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain).disabled(!node.isDirectory).accessibilityLabel("Open \(node.name)")
-            Button { Model.reveal(node.path) } label: { Image(systemName: "magnifyingglass") }
-                .buttonStyle(.borderless).help("Show in Finder").accessibilityLabel("Show \(node.name) in Finder")
+            .buttonStyle(.plain).disabled(!isFolder && place == nil).accessibilityLabel("Open \(name)")
+            RowActions(name: name, path: path, refusal: refusal, remove: remove)
         }
-        .help(tidy(node.path))
+        .padding(.vertical, 2)
+        .help(tidy(path))
         .contextMenu {
-            Button("Show in Finder") { Model.reveal(node.path) }
-            Button("Copy Path") { Model.copy(node.path) }
+            Button("Show in Finder") { Model.reveal(path) }
+            Button("Copy Path") { Model.copy(path) }
         }
     }
 }

@@ -28,9 +28,46 @@ enum Page: String, CaseIterable, Identifiable {
         case .history: "clock.arrow.circlepath"
         }
     }
-    static let groups: [(String, [Page])] = [
-        ("", [.overview]), ("Remove", [.cleanup, .languages, .apps, .leftovers, .duplicates, .brew]),
-        ("Explore", [.explorer, .find, .hidden, .background]), ("Tools", [.monitor, .maintenance, .settings, .tools, .info, .history]),
+    /// The name on the tab, where the place already says the rest.
+    var tab: String { self == .apps ? "Installed" : rawValue }
+    var place: Place { Place.allCases.first { $0.pages.contains(self) } ?? .overview }
+    /// Pages that show the results of the main scan.
+    var usesScan: Bool { [.overview, .cleanup, .apps, .leftovers, .background, .hidden].contains(self) }
+    var canFilter: Bool { ![.overview, .find, .tools, .info].contains(self) }
+    var showsLabels: Bool { [.explorer, .find, .hidden].contains(self) }
+}
+
+/// What the sidebar lists. A place with several pages shows them as tabs.
+enum Place: String, CaseIterable, Identifiable {
+    case overview = "Overview", cleanup = "Clean Up", apps = "Apps", duplicates = "Duplicates", brew = "Homebrew"
+    case files = "Files", mac = "This Mac"
+    case maintenance = "Maintenance", settings = "Mac Settings", tools = "File Tools", history = "History"
+    var id: String { rawValue }
+    var pages: [Page] {
+        switch self {
+        case .overview: [.overview]
+        case .cleanup: [.cleanup]
+        case .apps: [.apps, .leftovers, .languages, .background]
+        case .duplicates: [.duplicates]
+        case .brew: [.brew]
+        case .files: [.explorer, .find, .hidden]
+        case .mac: [.monitor, .info]
+        case .maintenance: [.maintenance]
+        case .settings: [.settings]
+        case .tools: [.tools]
+        case .history: [.history]
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .files: "folder"
+        case .mac: "laptopcomputer"
+        default: pages[0].symbol
+        }
+    }
+    static let groups: [(String, [Place])] = [
+        ("", [.overview]), ("Clean", [.cleanup, .apps, .duplicates, .brew]),
+        ("Explore", [.files, .mac]), ("Tools", [.maintenance, .settings, .tools, .history]),
     ]
 }
 
@@ -50,11 +87,25 @@ struct Notice: Identifiable {
 }
 
 @MainActor final class Model: ObservableObject {
-    @Published var page: Page? = .overview
+    @Published var page: Page? = .overview {
+        didSet {
+            guard let page, page != oldValue else { return }
+            lastTab[page.place] = page
+            // A filter left over from another page would hide things without saying so.
+            search = ""
+        }
+    }
+    /// The tab last used in each place, so coming back returns to it.
+    private var lastTab: [Place: Page] = [:]
+    var place: Place? {
+        get { page?.place }
+        set { if let newValue, newValue != page?.place { page = lastTab[newValue] ?? newValue.pages[0] } }
+    }
     @Published var bloat: BloatReport?
     @Published var hidden: HiddenReport?
     @Published var isScanning = false
     @Published var status = ""
+    @Published var showsLabelHelp = false
     @Published var search = ""
     @Published var hasFullAccess = ScanAccess.detectFullDiskAccess()
     @Published var diskTotal: Int64 = 0

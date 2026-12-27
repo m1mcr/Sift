@@ -149,7 +149,7 @@ struct BrewPage: View {
             }
             .help(item.summary)
             Spacer()
-            Text(bytes(item.size)).monospacedDigit().foregroundStyle(.secondary)
+            SizeText(size: item.size)
             if item.newVersion != nil {
                 Button("Update") { brew.run("Updating \(item.title)", ["upgrade", item.isApp ? "--cask" : "--formula", item.name]) }.disabled(brew.working != nil || item.isPinned).help(item.isPinned ? "Kept at this version" : "")
             }

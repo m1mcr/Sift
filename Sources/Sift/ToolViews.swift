@@ -57,27 +57,34 @@ struct RemovalSheet: View {
     }
 }
 
-/// The two one-click cleans.
-struct SweepCards: View {
+/// The two one-click cleans, as they appear on Overview.
+struct SweepRow: View {
+    @ObservedObject var model: Model
+    let full: Bool
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: full ? "sparkles" : "hare").foregroundStyle(.tint).frame(width: 22)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(full ? "Full Sweep" : "Quick Sweep")
+                Text(full ? "Adds developer downloads, idle projects' build files and unused languages." : "Caches and logs. Good for every week or so.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button(model.isPreparingSweep ? "Checking…" : "Review…") { model.sweep(full: full) }
+                .disabled(model.isPreparingSweep || model.isRemoving).accessibilityLabel(full ? "Review Full Sweep" : "Review Quick Sweep")
+        }
+    }
+}
+
+/// The same two, for menus.
+struct SweepButtons: View {
     @ObservedObject var model: Model
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            card("Quick Sweep", "Caches and logs. Good for every week or so.", "hare", full: false)
-            card("Full Sweep", "Adds developer downloads, idle projects' build files and unused languages.", "sparkles", full: true)
+        Group {
+            Button("Review Quick Sweep…") { model.sweep(full: false) }
+            Button("Review Full Sweep…") { model.sweep(full: true) }
         }
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func card(_ title: String, _ detail: String, _ symbol: String, full: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(title, systemImage: symbol).font(.headline)
-            Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            Button(model.isPreparingSweep ? "Checking…" : "Review \(title)…") { model.sweep(full: full) }
-                .disabled(model.isPreparingSweep || model.isRemoving)
-        }
-        .padding(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
+        .disabled(model.isPreparingSweep || model.isRemoving)
     }
 }
 
@@ -89,7 +96,7 @@ struct ProtectButton: View {
     var body: some View {
         let on = model.isProtected(path: path, id: bundleID)
         Button { model.setProtected(!on, path: path, id: bundleID) } label: {
-            Image(systemName: on ? "lock.fill" : "lock.open").foregroundStyle(on ? .orange : .secondary).frame(width: 16)
+            Image(systemName: on ? "lock.shield.fill" : "lock.open").foregroundStyle(on ? .orange : .secondary).frame(width: 18)
         }
         .buttonStyle(.borderless)
         .help(on ? "Protected: Sift won't clean or remove \(name). Click to allow." : "Protect \(name) from all cleaning")
@@ -123,7 +130,7 @@ struct LanguagesPage: View {
             Divider()
             if apps.isEmpty {
                 ContentUnavailableView(model.isCheckingLanguages ? "Testing apps" : model.languages == nil ? "Remove languages you don't use" : "Nothing to remove", systemImage: "globe",
-                                       description: Text("Sift tries each app on a temporary copy first. Apps that need their language files, such as OneDrive, are left alone. Click a lock to protect any other app."))
+                                       description: Text("Sift tests each app on a temporary copy first, and leaves alone any that need their language files."))
                     .frame(maxHeight: .infinity)
             } else {
                 List {
@@ -158,19 +165,27 @@ struct LanguagesPage: View {
 }
 
 /// The bar under a list with ticks.
-struct SelectionBar: View {
+struct SelectionBar<Extra: View>: View {
     let count: Int
     let size: Int64
     let isBusy: Bool
     let action: () -> Void
+    @ViewBuilder var extra: Extra
     var body: some View {
-        HStack {
+        HStack(spacing: 10) {
             Text(count == 0 ? "Nothing selected" : "\(count) selected, \(bytes(size))").foregroundStyle(.secondary)
+            extra
             Spacer()
             if isBusy { ProgressView().controlSize(.small) }
             Button("Review and Remove…", action: action).buttonStyle(.borderedProminent).disabled(count == 0 || isBusy)
         }
-        .padding(12).background(.bar)
+        .padding(.horizontal, 14).padding(.vertical, 10).background(.bar)
+    }
+}
+
+extension SelectionBar where Extra == EmptyView {
+    init(count: Int, size: Int64, isBusy: Bool, action: @escaping () -> Void) {
+        self.init(count: count, size: size, isBusy: isBusy, action: action) { EmptyView() }
     }
 }
 
@@ -182,7 +197,6 @@ struct CleanupPage: View {
         let picked = items.filter { model.chosen.contains($0.id) }
         VStack(spacing: 0) {
             List {
-                SweepCards(model: model).padding(.vertical, 6)
                 ForEach(CleanGroup.allCases, id: \.self) { group in
                     let kinds = group.categories.filter { kind in items.contains { $0.category == kind && model.matches($0.title) } }
                     if !kinds.isEmpty {
@@ -273,42 +287,16 @@ struct ExplorerPage: View {
             } else {
                 List(model.entries.filter { model.matches($0.name) }) { row($0, largest) }
             }
-            SafetyKey()
         }
         .onAppear { if model.entries.isEmpty { model.load(model.folder) } }
     }
 
     private func row(_ entry: FolderEntry, _ largest: Int64) -> some View {
-        let note = Explanations.describe(entry.path)
-        let refusal = SafetyGuard().refusal(Explorer.normal(entry.path))
-        return HStack(spacing: 10) {
-            Button { model.browse(entry.path) } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: entry.isDirectory ? "folder.fill" : "doc").foregroundStyle(entry.isDirectory ? .blue : .secondary).frame(width: 18)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.name).lineLimit(1).truncationMode(.middle)
-                        Text(note.text).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        ProgressView(value: Double(entry.size), total: Double(largest)).accessibilityHidden(true)
-                    }
-                    SafetyBadge(advice: note.advice).frame(width: 118, alignment: .leading)
-                    Text(bytes(entry.size)).monospacedDigit().frame(width: 76, alignment: .trailing)
-                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary).opacity(entry.isDirectory ? 1 : 0)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).disabled(!entry.isDirectory).accessibilityLabel("Open \(entry.name)")
-            Button { Model.reveal(entry.path) } label: { Image(systemName: "magnifyingglass") }
-                .buttonStyle(.borderless).help("Show in Finder").accessibilityLabel("Show \(entry.name) in Finder")
-            if let refusal {
-                Image(systemName: "lock.fill").foregroundStyle(.tertiary).frame(width: 18).help("Sift won't remove this. \(refusal).")
-                    .accessibilityLabel("\(entry.name) can't be removed. \(refusal)")
-            } else {
-                Button {
-                    model.ask("Remove \(entry.name)?", note: note.text + " " + note.advice.meaning, items: [RemovalItem(path: Explorer.normal(entry.path), size: entry.size)])
-                } label: { Image(systemName: "trash").frame(width: 18) }
-                    .buttonStyle(.borderless).help("Remove…").accessibilityLabel("Remove \(entry.name)")
-            }
-        }
+        let note = Explanations.describe(entry.path), path = Explorer.normal(entry.path), refusal = SafetyGuard().refusal(path)
+        return FileRow(model: model, path: entry.path, name: entry.name, isFolder: entry.isDirectory, size: entry.size,
+                       share: Double(entry.size) / Double(largest), refusal: refusal, remove: refusal != nil ? nil : {
+            model.ask("Remove \(entry.name)?", note: note.text + " " + note.advice.meaning, items: [RemovalItem(path: path, size: entry.size)])
+        })
     }
 }
 
@@ -357,17 +345,14 @@ struct DuplicatesPage: View {
                         }
                     }
                 }
-                HStack {
-                    Button("Select extra copies") { model.duplicateChosen = Set(groups.flatMap(\.extras)) }
-                    Button("Clear") { model.duplicateChosen = [] }
-                    Spacer()
-                }
-                .padding(.horizontal, 12).padding(.top, 8)
                 SelectionBar(count: model.duplicateChosen.count, size: sizes, isBusy: model.isRemoving) {
                     let items = groups.flatMap { group in
                         group.paths.filter(model.duplicateChosen.contains).map { RemovalItem(path: $0, size: group.size) }
                     }
                     model.ask(items.count == 1 ? "Remove 1 duplicate?" : "Remove \(items.count) duplicates?", note: "Sift compares each file again first, and always leaves one identical copy.", items: items)
+                } extra: {
+                    Button("Select extra copies") { model.duplicateChosen = Set(groups.flatMap(\.extras)) }
+                    Button("Clear") { model.duplicateChosen = [] }.disabled(model.duplicateChosen.isEmpty)
                 }
             }
         }
@@ -390,7 +375,7 @@ struct HistoryPage: View {
                             Text("\(tidy(record.original)), \(record.date.formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Text(bytes(record.size)).monospacedDigit()
+                        SizeText(size: record.size)
                         if FileManager.default.fileExists(atPath: record.trashed) {
                             Button("Put Back") { model.putBack(record) }
                         } else {
@@ -404,7 +389,7 @@ struct HistoryPage: View {
                 Spacer()
                 Button("Open Trash") { Model.openTrash() }
             }
-            .padding(12).background(.bar)
+            .padding(.horizontal, 14).padding(.vertical, 10).background(.bar)
         }
     }
 }

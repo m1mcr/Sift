@@ -4,15 +4,16 @@ import SwiftUI
 struct MaintenancePage: View {
     @ObservedObject var model: Model
     var body: some View {
-        List {
+        Form {
             ForEach(JobGroup.allCases, id: \.self) { group in
                 Section {
                     ForEach(MaintenanceTask.allCases.filter { $0.group == group && $0.isAvailable && model.matches($0.title) }) { row($0) }
                 } header: {
-                    HStack { Text(group.rawValue); if !group.note.isEmpty { Text(group.note).fontWeight(.regular).foregroundStyle(.secondary) } }
+                    VStack(alignment: .leading, spacing: 2) { Text(group.rawValue); if !group.note.isEmpty { ListNote(group.note) } }
                 }
             }
         }
+        .formStyle(.grouped)
         .alert(item: $model.jobToConfirm) { job in
             Alert(title: Text(job.title + "?"), message: Text(job.warning ?? ""),
                   primaryButton: job.group == .clean ? .destructive(Text(job == .emptyTrash ? "Empty Trash" : "Continue")) { model.run(job) } : .default(Text("Continue")) { model.run(job) },
@@ -23,16 +24,15 @@ struct MaintenancePage: View {
     private func row(_ job: MaintenanceTask) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(job.title).font(.body.weight(.medium))
+                Text(job.title)
                 Text(job.detail).font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
-            if job.needsPassword { Image(systemName: "key.fill").foregroundStyle(.tertiary).help("macOS will ask for your password").accessibilityLabel("Needs your password") }
+            if job.needsPassword { KeyMark() }
             if model.runningTask == job { ProgressView().controlSize(.small) }
             Button(job.warning == nil ? "Run" : "Run…") { if job.warning == nil { model.run(job) } else { model.jobToConfirm = job } }
                 .disabled(model.runningTask != nil).accessibilityLabel("Run \(job.title)")
         }
-        .padding(.vertical, 4)
     }
 }
 
@@ -50,7 +50,7 @@ struct SettingsPage: View {
             } else {
                 let shown = MacSettings.all.filter { model.search.isEmpty ? $0.page == tools.settingsPage : model.matches($0.title) }
                 let sections = shown.map(\.section).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
-                List {
+                Form {
                     if model.search.isEmpty, tools.settingsPage == "Security" { ProtectionRows(tools: tools) }
                     if model.search.isEmpty, tools.settingsPage == "Login" { LoginPictureRow(tools: tools) }
                     ForEach(sections, id: \.self) { section in
@@ -58,8 +58,9 @@ struct SettingsPage: View {
                     }
                     if model.search.isEmpty, tools.settingsPage == "Finder" { DiskRows(tools: tools) }
                 }
+                .formStyle(.grouped)
             }
-            footer
+            if !tools.changed.isEmpty || !tools.needs.isEmpty { footer }
         }
         // Not a second alert, since SwiftUI shows only one of two on the same page.
         .confirmationDialog(tools.question?.title ?? "", isPresented: Binding { tools.question != nil } set: { if !$0 { tools.question = nil } }, titleVisibility: .visible, presenting: tools.question) { item in
@@ -73,18 +74,18 @@ struct SettingsPage: View {
     private var footer: some View {
         HStack(spacing: 10) {
             let restartable = [SettingNeeds.finder, .dock, .menuBar].filter(tools.needs.contains)
-            if restartable.isEmpty, !tools.needs.contains(.login), !tools.needs.contains(.app) {
-                Text("Sift remembers how each setting was before you changed it.").foregroundStyle(.secondary)
-            }
             ForEach(restartable, id: \.self) { need in
                 Button("Restart \(need == .menuBar ? "Menu Bar" : need.rawValue) to Apply") { tools.restart(need) }
             }
             if tools.needs.contains(.login) { Text("Some changes need a restart of your Mac.").foregroundStyle(.secondary) }
             else if tools.needs.contains(.app) { Text("Reopen apps to see some changes.").foregroundStyle(.secondary) }
             Spacer()
-            Button(tools.changed.count == 1 ? "Undo 1 Change" : "Undo \(tools.changed.count) Changes") { tools.restoreAll() }.disabled(tools.changed.isEmpty)
+            if !tools.changed.isEmpty {
+                Button(tools.changed.count == 1 ? "Undo 1 Change" : "Undo \(tools.changed.count) Changes") { tools.restoreAll() }
+                    .help("Puts each setting back to how it was before Sift changed it")
+            }
         }
-        .padding(12).background(.bar)
+        .padding(.horizontal, 14).padding(.vertical, 10).background(.bar)
     }
 }
 
@@ -156,7 +157,7 @@ struct SettingRow: View {
     var body: some View {
         HStack(spacing: 10) {
             Text(setting.title)
-            if setting.needsPassword { Image(systemName: "key.fill").foregroundStyle(.tertiary).help("macOS will ask for your password").accessibilityLabel("Needs your password") }
+            if setting.needsPassword { KeyMark() }
             Spacer()
             if tools.changed.contains(setting.id) {
                 Button { tools.restore(setting) } label: { Image(systemName: "arrow.uturn.backward") }
@@ -185,7 +186,7 @@ struct SettingRow: View {
         case .text(let placeholder):
             let now = SettingStore.text(data, for: setting)
             let draft = tools.drafts[setting.id] ?? now
-            TextField(placeholder, text: Binding { draft } set: { tools.drafts[setting.id] = $0 }).textFieldStyle(.roundedBorder).frame(width: 240)
+            TextField(setting.title, text: Binding { draft } set: { tools.drafts[setting.id] = $0 }, prompt: Text(placeholder)).labelsHidden().textFieldStyle(.roundedBorder).frame(width: 220)
             Button("Apply") { tools.set(setting, to: .text(draft)) }.disabled(draft == now)
         case .folder:
             Text(tidy(SettingStore.text(data, for: setting))).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
@@ -216,7 +217,6 @@ struct FindPage: View {
                 List {
                     Section(results.count == 500 ? "First 500 results" : "\(results.count) results") { ForEach(results, id: \.self) { row($0) } }
                 }
-                SafetyKey()
             } else {
                 ContentUnavailableView(tools.isSearching ? "Searching" : tools.results == nil ? "Find any file" : "Nothing found", systemImage: "magnifyingglass",
                                        description: Text(tools.searchHidden ? "Looks at every name, so it can take a while. Cloud folders are left out." : "Turn on “Hidden files too” to look in places Spotlight leaves out."))
@@ -226,28 +226,9 @@ struct FindPage: View {
     }
 
     private func row(_ path: String) -> some View {
-        let isFolder = DiskItem.isFolder(path), note = Explanations.describe(path), refusal = SafetyGuard().refusal(path)
-        return HStack(spacing: 10) {
-            Button { model.browse(isFolder ? path : (path as NSString).deletingLastPathComponent) } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: isFolder ? "folder.fill" : "doc").foregroundStyle(isFolder ? .blue : .secondary).frame(width: 18)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text((path as NSString).lastPathComponent).lineLimit(1).truncationMode(.middle)
-                        Text(tidy((path as NSString).deletingLastPathComponent)).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                    }
-                    Spacer()
-                    SafetyBadge(advice: note.advice)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).help("Open in Folder Sizes")
-            Button { Model.reveal(path) } label: { Image(systemName: "magnifyingglass") }.buttonStyle(.borderless).help("Show in Finder").accessibilityLabel("Show in Finder")
-            if let refusal {
-                Image(systemName: "lock.fill").foregroundStyle(.tertiary).frame(width: 18).help("Sift won't remove this. \(refusal).")
-            } else {
-                Button { model.askMeasured(path) } label: { Image(systemName: "trash").frame(width: 18) }.buttonStyle(.borderless).help("Remove…").accessibilityLabel("Remove")
-            }
-        }
+        let refusal = SafetyGuard().refusal(path)
+        return FileRow(model: model, path: path, name: (path as NSString).lastPathComponent, isFolder: DiskItem.isFolder(path),
+                       place: tidy((path as NSString).deletingLastPathComponent), refusal: refusal, remove: refusal != nil ? nil : { model.askMeasured(path) })
     }
 }
 
@@ -260,14 +241,14 @@ struct FileToolsPage: View {
     }()
 
     var body: some View {
-        List {
+        Form {
             Section("Check a download") {
                 line("Checksum", tools.checkFile.map(tidy) ?? "Compare a file with the code its website gives, to be sure it arrived intact.") { Button("Choose File…") { tools.checksum() }.disabled(tools.isWorking) }
                 if let sums = tools.sums {
                     ForEach(sums.all, id: \.0) { name, value in
                         LabeledContent(name) { Text(value).font(.caption.monospaced()).textSelection(.enabled) }
                     }
-                    TextField("Paste the website's code to compare", text: $tools.expected).textFieldStyle(.roundedBorder)
+                    TextField("Website's code", text: $tools.expected, prompt: Text("Paste the website's code to compare")).labelsHidden().textFieldStyle(.roundedBorder)
                     let wanted = tools.expected.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                     if !wanted.isEmpty {
                         let match = sums.all.first { $0.1 == wanted }
@@ -296,7 +277,7 @@ struct FileToolsPage: View {
             }
             Section("Terminal manuals") {
                 HStack {
-                    TextField("Command, such as diskutil", text: $tools.manualName).textFieldStyle(.roundedBorder).onSubmit { tools.openManual() }
+                    TextField("Command", text: $tools.manualName, prompt: Text("Command, such as diskutil")).labelsHidden().textFieldStyle(.roundedBorder).onSubmit { tools.openManual() }
                     Button("Open") { tools.openManual() }.disabled(!FileTools.isManualName(tools.manualName.trimmingCharacters(in: .whitespaces)))
                 }
                 if let manual = tools.manual {
@@ -314,6 +295,7 @@ struct FileToolsPage: View {
                 }
             }
         }
+        .formStyle(.grouped)
         .onAppear { tools.loadSchedule() }
         .alert(item: $tools.problem) { Alert(title: Text($0.title), message: Text($0.message)) }
     }
@@ -321,7 +303,7 @@ struct FileToolsPage: View {
     private func line(_ title: String, _ detail: String, @ViewBuilder _ buttons: () -> some View) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.body.weight(.medium))
+                Text(title)
                 Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
             }
             Spacer()
@@ -336,7 +318,7 @@ struct InfoPage: View {
     var body: some View {
         Group {
             if let info = tools.info {
-                List {
+                Form {
                     ForEach(info) { section in
                         Section(section.title) {
                             ForEach(section.rows, id: \.0) { name, value in
@@ -352,6 +334,7 @@ struct InfoPage: View {
                         }
                     }
                 }
+                .formStyle(.grouped)
             } else { ProgressView("Reading").frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
         .onAppear { tools.loadInfo() }

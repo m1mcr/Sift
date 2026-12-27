@@ -49,5 +49,12 @@ struct SiftApp: App {
     @StateObject private var model = Model()
     var body: some Scene {
         Window("Sift", id: "main") { RootView(model: model) }.defaultSize(width: 980, height: 680)
+            .commands {
+                CommandMenu("Clean") {
+                    Button(model.isScanning ? "Stop Scanning" : "Scan This Mac") { model.isScanning ? model.cancel() : model.scan() }.keyboardShortcut("r")
+                    Divider()
+                    SweepButtons(model: model)
+                }
+            }
     }
 }
