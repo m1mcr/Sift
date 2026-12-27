@@ -1,0 +1,509 @@
+import Foundation
+@testable import SiftCore
+
+// Plain checks instead of Swift Testing, whose macros ship only with Xcode.
+nonisolated(unsafe) var failures = 0
+func expect(_ ok: Bool, line: Int = #line) {
+    if !ok { failures += 1; print("FAILED at line \(line)") }
+}
+
+private let access = ScanAccess(fullDiskAccess: true)
+
+private func fixture(_ files: [String: Int]) throws -> String {
+    let raw = FileManager.default.temporaryDirectory.appendingPathComponent("sift-" + UUID().uuidString)
+    for (path, size) in files {
+        let url = raw.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data((0..<size).map { UInt8(truncatingIfNeeded: $0 &* 31) }).write(to: url)
+    }
+    return raw.path
+}
+
+private func app(_ name: String, id: String = "com.test.x", used: Double? = 1, added: Double = 400) -> AppFinding {
+    var a = AppFinding(name: name, bundleID: id, version: nil, path: "/Applications/\(name).app")
+    a.lastUsed = used.map { Date(timeIntervalSinceNow: -$0 * 86_400) }
+    a.added = Date(timeIntervalSinceNow: -added * 86_400)
+    return a
+}
+
+func countsOnlyHiddenContent() throws {
+    let root = try fixture(["visible.txt": 40_960, ".dot/a/b/c/d/e/f/deep.bin": 81_920, "docs/.secret": 20_480, ".dot/x": 40_960])
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    let result = DiskWalker.findHidden(in: root, access: access)
+    expect(result.hidden.reduce(0) { $0 + $1.size } == 143_360)
+    expect(result.hidden.reduce(0) { $0 + $1.fileCount } == 3)
+}
+
+func countsFlaggedFoldersAndHardLinksOnce() throws {
+    let root = try fixture(["Flagged/a": 40_960])
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    expect(chflags(root + "/Flagged", UInt32(UF_HIDDEN)) == 0)
+    try FileManager.default.linkItem(atPath: root + "/Flagged/a", toPath: root + "/Flagged/b")
+    expect(DiskWalker.findHidden(in: root, access: access).hidden.first?.size == 40_960)
+}
+
+func unreadableFolderDoesNotCorruptTotals() throws {
+    let root = try fixture([".h/locked/x": 40_960, ".h/open/y": 40_960, "plain/z": 40_960, "plain/.q": 20_480])
+    defer { chmod(root + "/.h/locked", 0o755); try? FileManager.default.removeItem(atPath: root) }
+    chmod(root + "/.h/locked", 0)
+    let result = DiskWalker.findHidden(in: root, access: access)
+    expect(result.unreadable == [root + "/.h/locked"])
+    expect(result.hidden.reduce(0) { $0 + $1.size } == 61_440)
+}
+
+func limitedAccessSkipsProtectedFolders() async throws {
+    let home = try fixture(["Library/Containers/c": 40_960, "Library/Caches/k": 20_480, "Documents/.d": 20_480, ".npm/n": 20_480,
+                            "Library/Application Support/B/NativeMessagingHosts/h.json": 20_480])
+    defer { try? FileManager.default.removeItem(atPath: home) }
+    let report = await HiddenScanner.scan(home: home, includeSystem: false, access: ScanAccess(fullDiskAccess: false, home: home))
+    expect(report.total == 40_960)
+    expect(Set(report.skipped) == [home + "/Library/Containers", home + "/Documents",
+                                     home + "/Library/Application Support/B/NativeMessagingHosts"])
+}
+
+func judgesApps() {
+    var apps = [app("Stremio", used: 5), app("Stremio 2", used: 50), app("Old", used: 200), app("Never", used: nil),
+                app("New", used: nil, added: 2), app("Junk", id: "com.mackeeper.MacKeeper"), app("Good")]
+    BloatScanner.judge(&apps, now: Date())
+    expect(apps.map(\.verdict) == [.fine, .likely, .likely, .review, .fine, .likely, .fine])
+}
+
+func runningAppsAreNotCalledUnused() {
+    var apps = [app("Menu", used: 900)]
+    apps[0].isRunning = true
+    BloatScanner.judge(&apps, now: Date())
+    expect(apps[0].verdict == .fine)
+}
+
+func leftoverMatchingIsCautious() {
+    let vendors: Set<String> = ["com.google"]
+    expect(BloatScanner.isOrphan("com.gone.App", vendors: vendors))
+    expect(!BloatScanner.isOrphan("com.google.Keystone", vendors: vendors))
+    expect(!BloatScanner.isOrphan("com.apple.Safari", vendors: vendors))
+    expect(BloatScanner.bundleID(fromFileName: "com.gone.App.plist") == "com.gone.App")
+    expect(BloatScanner.bundleID(fromFileName: "Adobe") == nil)
+}
+
+func missingProgramDetection() {
+    expect(BloatScanner.isMissing("/nope/not/here"))
+    expect(!BloatScanner.isMissing("/bin/ls"))
+    expect(!BloatScanner.isMissing("ls"))
+}
+
+func guardRefusesDangerousPaths() throws {
+    let home = try fixture(["Library/Caches/com.x.App/a": 4096, "Library/Keychains/k/db": 4096, "Library/Caches/com.apple.Safari/c": 4096,
+                            "Library/Application Support/MobileSync/b/c": 4096, "Documents/file.dmg": 4096, "proj/.git/objects/o": 4096,
+                            ".ssh/id": 4096, "Pictures/P.photoslibrary/x": 4096, "Tools/X.app/Contents/r": 4096,
+                            "Library/CloudStorage/OneDrive/f": 4096, "real/f": 4096, "Library/DuetExpertCenter/a": 4096,
+                            "Library/Application Support/FaceTime/a": 4096, "Library/Application Support/Notion/a": 4096, "Library/Caches/GeoServices/a": 4096])
+    defer { try? FileManager.default.removeItem(atPath: home) }
+    let guarded = SafetyGuard(home: home)
+    for path in ["Library/Caches/com.x.App", "Documents/file.dmg", "real/f", "Library/Application Support/Notion"] { expect(guarded.refusal(home + "/" + path) == nil) }
+    for path in ["", "Library", "Library/Caches", "Documents", ".ssh", ".ssh/id", "Library/Keychains/k", "Library/Caches/com.apple.Safari",
+                 "Library/Application Support/MobileSync", "Library/Application Support/MobileSync/b", "proj/.git", "proj/.git/objects",
+                 "Pictures/P.photoslibrary", "Pictures/P.photoslibrary/x", "Tools/X.app/Contents", "Library/CloudStorage/OneDrive/f",
+                 "missing", "Documents/../.ssh/id", "Library/DuetExpertCenter/a", "Library/Application Support/FaceTime", "Library/Caches/GeoServices"] {
+        if guarded.refusal(path.isEmpty ? home : home + "/" + path) != nil { continue }
+        print("not refused: \(path)"); expect(false)
+    }
+    for path in ["/", "/System", "/usr/bin/ls", "/Library/LaunchDaemons", "/etc/hosts", "relative", "/Users"] { expect(guarded.refusal(path) != nil) }
+    // A link must not smuggle a protected folder past the rules.
+    try FileManager.default.createSymbolicLink(atPath: home + "/link", withDestinationPath: home + "/Library/CloudStorage")
+    expect(guarded.refusal(home + "/link/OneDrive/f") != nil)
+}
+
+func guardProtectsSystemApps() {
+    expect(SafetyGuard().refusal("/Applications/Safari.app") != nil)
+    if FileManager.default.fileExists(atPath: "/Applications/Sift.app") { expect(SafetyGuard().refusal("/Applications/Sift.app") != nil) }
+}
+
+func trashThenPutBack() throws {
+    let home = try fixture(["work/sift-check/a": 8192, "work/sift-check/b": 8192])
+    defer { try? FileManager.default.removeItem(atPath: home) }
+    let folder = home + "/work/sift-check"
+    let outcome = Remover.trash([RemovalItem(path: folder, size: 1), RemovalItem(path: folder + "/a", size: 1),
+                                 RemovalItem(path: home + "/work", size: 1)].dropLast(), guardedBy: SafetyGuard(home: home))
+    expect(outcome.failed.isEmpty); expect(outcome.removed.count == 1)
+    expect(!FileManager.default.fileExists(atPath: folder))
+    guard let record = outcome.removed.first else { return }
+    expect(record.trashed.contains("/.Trash/"))
+    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    expect(Remover.putBack(record) != nil) // must not overwrite
+    try FileManager.default.removeItem(atPath: folder)
+    expect(Remover.putBack(record) == nil)
+    expect(FileManager.default.fileExists(atPath: folder + "/b"))
+    expect(!FileManager.default.fileExists(atPath: record.trashed))
+}
+
+func duplicatesAlwaysKeepACopy() async throws {
+    let root = try fixture(["a.bin": 50_000, "sub/b.bin": 50_000, "c.bin": 50_000, "other.bin": 50_001])
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    try Data(repeating: 7, count: 50_000).write(to: URL(fileURLWithPath: root + "/sameSize.bin"))
+    let groups = await DuplicateFinder.scan(folders: [root], access: access, minimumSize: 1000)
+    expect(groups.count == 1); expect(groups.first?.paths.count == 3)
+    guard let group = groups.first else { return }
+    expect(DuplicateFinder.confirm(Set(group.paths), in: groups).safe.isEmpty)
+    let two = Set(group.paths.dropFirst())
+    expect(DuplicateFinder.confirm(two, in: groups).safe.count == 2)
+    try Data("changed".utf8).write(to: URL(fileURLWithPath: group.paths[0]))
+    expect(DuplicateFinder.confirm(two, in: groups).safe.isEmpty)
+}
+
+func duplicatesProtectMusicLibrary() async throws {
+    let home = try fixture(["Downloads/song.mp3": 50_000])
+    defer { try? FileManager.default.removeItem(atPath: home) }
+    let library = home + "/Music/Music/Media.localized"
+    try FileManager.default.createDirectory(atPath: library, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(atPath: home + "/Music/mine", withIntermediateDirectories: true)
+    let song = try Data(contentsOf: URL(fileURLWithPath: home + "/Downloads/song.mp3"))
+    for path in [library + "/song.mp3", home + "/Music/mine/song.mp3"] { try song.write(to: URL(fileURLWithPath: path)) }
+    let guarded = SafetyGuard(home: home)
+    let groups = await DuplicateFinder.scan(folders: [home + "/Downloads", home + "/Music"], access: access, minimumSize: 1000, safety: guarded)
+    expect(groups.count == 1)
+    guard let group = groups.first else { return }
+    expect(group.paths.first?.contains("/Music/Music/") == true) // kept, although the download is older
+    expect(group.extras.count == 2 && !group.extras.contains { $0.contains("/Music/Music/") })
+    expect(guarded.refusal(library + "/song.mp3") != nil)
+    expect(guarded.refusal(home + "/Music/mine/song.mp3") == nil)
+}
+
+func cleanupFindsOnlyProvenItems() throws {
+    let home = try fixture(["Library/Caches/com.x.App/a": 200_000, "Library/Caches/com.apple.y/a": 200_000, "Library/Caches/Live/a": 200_000, "Library/Caches/GeoServices/a": 200_000,
+                            "Library/Application Support/Foo/Code Cache/a": 200_000, "Library/Application Support/Foo/data": 200_000,
+                            "Developer/app/package.json": 10, "Developer/app/node_modules/m/i": 2_000_000,
+                            "Developer/notes/target/essay.txt": 2_000_000, "Downloads/x.dmg": 200_000, "Downloads/x.txt": 200_000,
+                            "Library/Caches/BraveSoftware/a": 200_000, "Library/Caches/Archiver/a": 200_000, "Downloads/new.crdownload": 9000, "Downloads/old.crdownload": 9000,
+                            "Documents/w/Thumbs.db": 9000, "Library/Logs/DiagnosticReports/a.ips": 9000, ".zsh_sessions/s": 9000])
+    defer { try? FileManager.default.removeItem(atPath: home) }
+    try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3 * 86_400)], ofItemAtPath: home + "/Downloads/old.crdownload")
+    let items = CleanScanner.collect(access: access, home: home, running: [.init(name: "Live", id: "com.live")])
+    let paths = Set(items.flatMap { $0.parts.map { String($0.path.dropFirst(home.count + 1)) } })
+    expect(paths == ["Library/Caches/com.x.App", "Library/Caches/Live", "Library/Application Support/Foo/Code Cache",
+                     "Developer/app/node_modules", "Downloads/x.dmg", "Library/Caches/BraveSoftware", "Library/Caches/Archiver", "Downloads/old.crdownload",
+                     "Documents/w/Thumbs.db", "Library/Logs/DiagnosticReports/a.ips", ".zsh_sessions/s"])
+    expect(Set(items.filter { $0.category == .browsers }.map(\.title)) == ["BraveSoftware"])
+    // A kind that starts selected must be one Sift calls safe.
+    expect(CleanCategory.allCases.allSatisfy { !$0.selectedByDefault || $0.advice == .rebuildable })
+    expect(items.first { $0.title == "Live" }?.openApp == "Live")
+    expect(CleanScanner.openApp("live-helper", [.init(name: "Live", id: "com.live")]) == "Live")
+    expect(CleanScanner.openApp("lively", [.init(name: "Live", id: "com.live")]) == nil)
+}
+
+func copiesKeepSharedData() {
+    var apps = [app("One"), app("Two"), app("Three")]
+    apps[0].support = [RemovalItem(path: "/s", size: 1)]
+    apps[1].support = [RemovalItem(path: "/S", size: 1), RemovalItem(path: "/own", size: 1)]
+    apps[2].support = [RemovalItem(path: "/three", size: 1)]
+    BloatScanner.separateSharedData(&apps)
+    expect(apps.map { $0.support.map(\.path) } == [[], ["/own"], ["/three"]])
+    expect(apps.map(\.sharesData) == [true, true, false])
+}
+
+func shell(_ tool: String, _ arguments: [String]) throws {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: tool); process.arguments = arguments
+    process.standardError = FileHandle.nullDevice
+    try process.run(); process.waitUntilExit(); expect(process.terminationStatus == 0)
+}
+
+/// Builds a small signed app. `strict` signs it so that every language file is required, as OneDrive does.
+func signedApp(home: String, name: String, strict: Bool) throws -> String {
+    let app = home + "/Applications/\(name).app", files = FileManager.default
+    for language in ["en", "fr", "pt-BR", "zz"] {
+        try files.createDirectory(atPath: app + "/Contents/Resources/\(language).lproj", withIntermediateDirectories: true)
+        try Data(repeating: 65, count: 5000).write(to: URL(fileURLWithPath: app + "/Contents/Resources/\(language).lproj/a.strings"))
+    }
+    try files.createDirectory(atPath: app + "/Contents/Resources/Only/de.lproj", withIntermediateDirectories: true)
+    try files.createDirectory(atPath: app + "/Contents/MacOS", withIntermediateDirectories: true)
+    try files.copyItem(atPath: "/usr/bin/true", toPath: app + "/Contents/MacOS/x")
+    let plist: NSDictionary = ["CFBundleIdentifier": "com.siftcheck.\(name)", "CFBundleExecutable": "x", "CFBundleShortVersionString": "1", "CFBundlePackageType": "APPL"]
+    plist.write(toFile: app + "/Contents/Info.plist", atomically: true)
+    var arguments = ["--force", "--sign", "-"]
+    if strict {
+        let rules: NSDictionary = ["rules": ["^.*": true], "rules2": ["^.*": true, "^Info\\.plist$": ["omit": true, "weight": 20]]]
+        rules.write(toFile: home + "/rules.plist", atomically: true)
+        arguments += ["--resource-rules", home + "/rules.plist"]
+    }
+    try shell("/usr/bin/codesign", arguments + [app])
+    return app
+}
+
+func languagesComeOutAndGoBack() throws {
+    let home = try fixture(["keep/x": 10])
+    defer { try? FileManager.default.removeItem(atPath: home) }
+    let app = try signedApp(home: home, name: "Plain", strict: false), files = FileManager.default
+    guard let found = LanguageCleaner.inspect(app, keep: ["en"], open: [], access: access) else { return expect(false) }
+    // Unknown languages stay, and so does a folder with nothing to fall back on.
+    expect(found.folders == ["Contents/Resources/fr.lproj", "Contents/Resources/pt-BR.lproj"])
+    expect(found.status == .ready)
+    expect(files.fileExists(atPath: app + "/Contents/Resources/fr.lproj/a.strings")) // the test ran on a copy
+    let (record, problem) = LanguageCleaner.clean(found, home: home)
+    expect(problem == nil)
+    guard let record else { print(problem ?? ""); return }
+    expect(!files.fileExists(atPath: app + "/Contents/Resources/fr.lproj"))
+    expect(LanguageCleaner.isIntact(app))
+    expect(Remover.putBack(record) == nil)
+    expect(files.fileExists(atPath: app + "/Contents/Resources/pt-BR.lproj/a.strings"))
+    expect(LanguageCleaner.isIntact(app))
+    try files.removeItem(atPath: record.trashed)
+    expect(LanguageCleaner.inspect(app, keep: ["en"], open: [app], access: access)?.status == .open)
+}
+
+func languagesNeverBreakAStrictApp() throws {
+    let home = try fixture(["keep/x": 10])
+    defer { try? FileManager.default.removeItem(atPath: home) }
+    let app = try signedApp(home: home, name: "Strict", strict: true)
+    guard var found = LanguageCleaner.inspect(app, keep: ["en"], open: [], access: access) else { return expect(false) }
+    expect(found.status == .wouldBreak)
+    expect(LanguageCleaner.clean(found, home: home).record == nil)
+    found.status = .ready // even if the first test were wrong, the second must undo it
+    expect(LanguageCleaner.clean(found, home: home).record == nil)
+    expect(FileManager.default.fileExists(atPath: app + "/Contents/Resources/fr.lproj/a.strings"))
+    expect(LanguageCleaner.isIntact(app))
+}
+
+func languageCodes() {
+    expect(["pt-BR", "zh_CN", "French", "no", "Base", "zz"].map { LanguageCleaner.code($0 + ".lproj") } == ["pt", "zh", "fr", "nb", nil, nil])
+}
+
+func labelsMatchSensitivity() {
+    let home = "/Users/me"
+    let cases: [(String, Advice)] = [
+        ("Library/Caches/com.x.App", .rebuildable), ("Library/Caches/com.apple.Safari", .system), ("Library/Keychains/a", .system),
+        ("Library/Messages/chat.db", .personal), ("Library/Application Support/BraveSoftware/Brave-Browser/Default", .appData),
+        ("Library/Application Support/BraveSoftware/Brave-Browser/Default/Code Cache", .rebuildable),
+        ("Library/Containers/com.x/Data/Library/Caches", .rebuildable), ("Library/Containers/com.x/Data/Documents", .appData),
+        ("Library/Application Support/MobileSync/Backup", .personal), ("Library/Preferences/com.x.plist", .appData),
+        ("Library/Developer/Xcode/DerivedData/a", .rebuildable), ("Library/Developer/Xcode/Archives/a", .appData), ("Library", .system),
+        ("Library/DuetExpertCenter/a", .system), ("Library/IntelligencePlatform", .system), ("Library/SomethingNew/a", .system),
+        ("Library/Application Support/FaceTime", .system), ("Library/Application Support/Notion", .appData), ("Library/Caches/GeoServices", .system),
+        (".ssh/id", .personal), (".npm/_cacache", .rebuildable), (".claude/x", .appData), ("Developer/p/.git/objects", .personal),
+        ("Developer/p/node_modules/a", .rebuildable), ("Documents/essay.txt", .personal), ("Documents/Library/Caches/a", .personal),
+        ("Downloads/x.dmg", .personal), (".Trash/a", .personal),
+    ]
+    for (path, advice) in cases where Explanations.describe(home + "/" + path, home: home).advice != advice { print("wrong label: \(path)"); expect(false) }
+    for (path, advice) in [("/System/Library/x", Advice.system), ("/Library/LaunchDaemons/a", .system), ("/usr/bin/ls", .system), ("/usr/local/bin/x", .appData), ("/private/var/db", .system),
+                           ("/Applications/X.app", .app), ("/Users/other/a", .personal), ("/System/Volumes/Data/Users/me/Library/Caches/com.x", .rebuildable)] {
+        if Explanations.describe(path, home: home).advice != advice { print("wrong label: \(path)"); expect(false) }
+    }
+}
+
+func foldersHaveOneNameAndATrail() {
+    let disk = Explorer.disk
+    expect(Explorer.normal("/") == disk && Explorer.normal(disk + "/Users/me") == "/Users/me" && Explorer.normal(disk + "/usr") == disk + "/usr")
+    expect(Explorer.parent(of: "/Users") == disk && Explorer.parent(of: disk) == nil)
+    expect(Explorer.trail(to: "/Users/me/Library/A", home: "/Users/me").map(\.name) == ["Home", "Library", "A"])
+    expect(Explorer.trail(to: "/Users/other", home: "/Users/me").map(\.name) == ["Disk", "Users", "other"])
+}
+
+/// Everything here is a throwaway home folder. Only the exact private items may be offered, and never by default.
+func privateItemsAreExactAndOptIn() throws {
+    let brave = "Library/Application Support/BraveSoftware/Brave-Browser/Default/", lists = "Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList."
+    let wanted = [brave + "History", brave + "Network/Cookies", brave + "Favicons", brave + "Sessions/Tabs_1", brave + "Service Worker/CacheStorage/a", brave + "IndexedDB/https_a.com_0/x",
+                  "Library/Application Support/MobileSync/Backup/PHONE/f", "Library/Application Support/com.apple.wallpaper/aerials/videos/v.mov",
+                  "Library/Safari/History.db", "Library/Containers/com.apple.mail/Data/Library/Mail Downloads/A/a.pdf", "Music/Music/Previous Libraries.localized/L.musiclibrary/x",
+                  lists + "RecentDocuments.sfl4", lists + "ApplicationRecentDocuments/com.x.sfl4", ".zsh_history", "Library/Caches/com.apple.helpd/x"]
+    let kept = [brave + "Bookmarks", brave + "Login Data", brave + "IndexedDB/chrome-extension_abc_0/x", brave + "Preferences", lists + "FavoriteItems.sfl4", "Library/Safari/Bookmarks.plist",
+                "Library/Application Support/com.apple.wallpaper/Store/Index.plist", "Music/Music/Music Library.musiclibrary/x", "Library/Mail/V10/MailData/Signatures/s", ".zshrc",
+                "Library/Application Support/MobileSync/Other", "Library/Caches/com.apple.Safari/x"]
+    let home = try fixture(Dictionary(uniqueKeysWithValues: (wanted + kept).map { ($0, 4096) }))
+    defer { try? FileManager.default.removeItem(atPath: home) }
+    let items = CleanScanner.collect(access: access, home: home, running: [])
+    let offered = items.flatMap(\.parts).map(\.path)
+    func covered(_ path: String) -> Bool { offered.contains { home + "/" + path == $0 || (home + "/" + path).hasPrefix($0 + "/") } }
+    for path in wanted where !covered(path) { print("not offered: \(path)"); expect(false) }
+    for path in kept where covered(path) { print("wrongly offered: \(path)"); expect(false) }
+    let personal: [CleanCategory] = [.history, .cookies, .siteData, .icons, .tabs, .mailDownloads, .wallpapers, .musicLibraries, .recents, .shell, .backups, .macCaches]
+    for kind in personal { expect(!kind.selectedByDefault); if !items.contains(where: { $0.category == kind }) { print("no \(kind)"); expect(false) } }
+    // An open browser blocks its own items.
+    let open = CleanScanner.collect(access: access, home: home, running: [.init(name: "Brave Browser", id: "com.brave.browser")])
+    expect(open.filter { $0.category == .cookies }.allSatisfy { $0.openApp != nil })
+    let safety = SafetyGuard(home: home)
+    for path in ["Library/Safari", "Library/Safari/Bookmarks.plist", "Library/Mail/V10", "Library/Application Support/MobileSync/Backup", "Music/Music/Previous Libraries.localized", ".zshrc"] {
+        if safety.refusal(home + "/" + path) == nil { print("not refused: \(path)"); expect(false) }
+    }
+}
+
+func permanentJobsStayInTheirFolder() throws {
+    let home = try fixture([".DS_Store": 10, "a/.DS_Store": 10, "a/keep.txt": 10, "p/.git/.DS_Store": 10, "Library/CloudStorage/D/.DS_Store": 10, "bin/x": 10, "bin/sub/y": 10, "outside/z": 10])
+    defer { try? FileManager.default.removeItem(atPath: home) }
+    try FileManager.default.createSymbolicLink(atPath: home + "/bin/link", withDestinationPath: home + "/outside")
+    expect(FolderViews.reset(home: home) == 2)
+    let files = FileManager.default
+    expect(files.fileExists(atPath: home + "/a/keep.txt") && files.fileExists(atPath: home + "/p/.git/.DS_Store") && files.fileExists(atPath: home + "/Library/CloudStorage/D/.DS_Store"))
+    expect(Trash.empty(home + "/bin").ok)
+    expect((try files.contentsOfDirectory(atPath: home + "/bin")).isEmpty && files.fileExists(atPath: home + "/outside/z"))
+}
+
+func jobsAskWhenTheyShould() {
+    for job in MaintenanceTask.allCases where job.group == .clean && job != .memory { expect(job.warning != nil) }
+    expect(Command.quoted("a'b; rm -rf ~") == "'a'\\''b; rm -rf ~'")
+    expect(PowerSchedule.script("shutdown", days: ["U", "M"], hour: 9, minute: 5) == "/usr/bin/pmset repeat shutdown MU 09:05:00")
+    expect(PowerSchedule.script("x; rm", days: ["M"], hour: 9, minute: 5) == nil && PowerSchedule.script("sleep", days: ["; rm"], hour: 9, minute: 5) == nil)
+    expect(PowerSchedule.parse("Scheduled power events:\n a") == nil && PowerSchedule.parse("Repeating power events:\n  shutdown at 23:00 every day\nScheduled power events:\n b") == "shutdown at 23:00 every day")
+    expect(!FileTools.isManualName("-P id ls") && !FileTools.isManualName("a;b") && FileTools.isManualName("diskutil"))
+}
+
+/// Uses a made-up domain, so no real setting changes.
+func settingsGoBackExactly() async throws {
+    let domain = "local.sift.checks"
+    func make(_ key: String, _ kind: SettingKind, _ normal: SettingValue) -> MacSetting { MacSetting(title: key, page: "", section: "", domain: domain, key: key, kind: kind, normal: normal, needs: .nothing) }
+    let toggle = make("toggle", .toggle(on: .bool(true), off: .bool(false)), .bool(false)), text = make("text", .text(placeholder: ""), .text(""))
+    _ = await Command.run("/usr/bin/defaults", ["write", domain, "text", "it's <old> & \"odd\""])
+    let before = await SettingStore.read([toggle, text])
+    expect(before[toggle.id] == nil && SettingStore.matches(nil, .bool(false), for: toggle))
+    expect(await SettingStore.set(toggle, to: .bool(true), was: nil) == nil)
+    expect(await SettingStore.set(text, to: .text("new; $(x)"), was: before[text.id]) == nil)
+    let during = await SettingStore.read([toggle, text])
+    expect(SettingStore.matches(during[toggle.id], .bool(true), for: toggle) && SettingStore.text(during[text.id], for: text) == "new; $(x)")
+    let first = await SettingStore.restore(toggle, now: during[toggle.id]), second = await SettingStore.restore(text, now: during[text.id])
+    expect(first == nil && second == nil)
+    let after = await SettingStore.read([toggle, text])
+    expect(after[toggle.id] == nil && after[text.id] == before[text.id] && SettingStore.changed().isEmpty)
+    _ = await Command.run("/usr/bin/defaults", ["delete", domain])
+    expect(Set(MacSettings.all.map(\.id)).count == MacSettings.all.count)
+}
+
+func toolsGiveKnownAnswers() async throws {
+    let home = try fixture(["empty": 0, "Library/x": 1, "note": 5])
+    defer { try? FileManager.default.removeItem(atPath: home) }
+    let sums = try FileTools.checksums(home + "/empty")
+    expect(sums.md5 == "d41d8cd98f00b204e9800998ecf8427e" && sums.sha256.hasPrefix("e3b0c44298fc1c149afb"))
+    expect(FileTools.setHidden(true, home + "/note", home: home) == nil && FileTools.isHidden(home + "/note"))
+    expect(FileTools.setHidden(false, home + "/note", home: home) == nil && !FileTools.isHidden(home + "/note"))
+    expect(FileTools.setHidden(true, "/Applications", home: home) != nil)
+    expect(SiftCore.Finder.walk("NOT", in: home, access: access).count == 1)
+    expect(await FileTools.manual("ls")?.contains("list directory contents") == true)
+    let info = await SystemInfo.read()
+    expect(info.count == 5 && info.allSatisfy { $0.rows.count >= 3 } && !info[0].rows.contains { $0.1 == "Unknown" })
+}
+
+func brewAnswersAreReadRight() async {
+    let installed = """
+    {"formulae":[{"name":"lib","full_name":"lib","desc":"d","pinned":false,"installed":[{"version":"1","installed_on_request":false,"runtime_dependencies":[]}]},
+    {"name":"tool","full_name":"me/tap/tool","desc":"t","pinned":true,"installed":[{"version":"2","installed_on_request":true,"runtime_dependencies":[{"full_name":"lib"}]}]}],
+    "casks":[{"token":"app","name":["An App"],"desc":null,"installed":"3"}]}
+    """
+    let old = "{\"formulae\":[{\"name\":\"lib\",\"current_version\":\"1.1\"}],\"casks\":[]}"
+    let packages = Homebrew.parse(Data(installed.utf8), outdated: Data(old.utf8), size: { _ in 5 }) ?? []
+    let lib = packages.first { $0.name == "lib" }, tool = packages.first { $0.name == "me/tap/tool" }
+    expect(packages.count == 3 && lib?.neededBy == ["tool"] && lib?.newVersion == "1.1" && lib?.onRequest == false && tool?.isPinned == true && tool?.newVersion == nil)
+    expect(Homebrew.freed("==> This operation would free approximately 103.8MB of disk space.") == "103.8MB" && Homebrew.freed("") == nil)
+    expect(!Homebrew.isName("--force") && !Homebrew.isName("a b") && !Homebrew.isName("a;b") && Homebrew.isName("python@3.13") && Homebrew.isName("me/tap/x"))
+    if Homebrew.tool != nil { let real = await Homebrew.read(); expect(real.problem == nil && real.report?.packages.isEmpty == false) }
+}
+
+func monitorReadsPlausibleNumbers() async throws {
+    let a = SystemMonitor.counters()
+    try await Task.sleep(for: .milliseconds(500))
+    let now = await SystemMonitor.read(from: a, to: SystemMonitor.counters())
+    expect((0...1).contains(now.cpu) && now.memoryUsed > 500_000_000 && now.memoryUsed <= now.memoryTotal && now.processes.count > 50 && a.received > 0 && a.read > 0)
+    expect(now.battery.map { (0...100).contains($0) } ?? true)
+    print(String(format: "  now: cpu %.0f%%, memory %.1f of %.1f GB, battery %d%%, health %d%%, %.0f C", now.cpu * 100, Double(now.memoryUsed) / 1e9, Double(now.memoryTotal) / 1e9, now.battery ?? -1, now.batteryHealth ?? -1, now.batteryHeat ?? -1))
+    expect(SystemMonitor.parse("  12  3.5  2048 My App Helper\nbad").first.map { $0.name == "My App Helper" && $0.memory == 2_097_152 } == true)
+    var hot = SystemReading(); hot.heat = .serious
+    expect(!SystemMonitor.summary(hot, freeDisk: 50, totalDisk: 100).isFine && SystemMonitor.summary(SystemReading(), freeDisk: 50, totalDisk: 100).isFine)
+}
+
+/// Commands are only checked as text or run on throwaway files. Nothing here changes a protection.
+func extrasAreCareful() async throws {
+    expect(Protection.parse("Firewall is enabled. (State = 1)") == true && Protection.parse("Firewall stealth mode is off") == false && Protection.parse("Firewall has block all state set to disabled.") == false)
+    expect(Protection.parse("assessments enabled") == true && Protection.parse("???") == nil)
+    let now = await Protection.read()
+    expect(now.count == Protection.allCases.count)
+    for item in Protection.allCases { expect(item.script(true) != item.script(false)) }
+    expect(Protection.firewall.warning != nil && Protection.gatekeeper.warning != nil)
+    for setting in MacSettings.all where setting.domain.hasSuffix("SoftwareUpdate") { expect(setting.warning != nil && setting.alwaysStored) }
+    let sample = "{\"SPBluetoothDataType\":[{\"device_connected\":[{\"Buds\":{\"device_minorType\":\"Headphones\",\"device_batteryLevelLeft\":\"90%\",\"device_batteryLevelCase\":\"50%\"}},{\"Pad\":{}}],\"device_not_connected\":[{\"Old\":{}}]}]}"
+    let devices = BluetoothDevice.parse(Data(sample.utf8))
+    expect(devices.map(\.name) == ["Buds", "Pad"] && devices[0].battery == "Left 90%, Case 50%" && devices[1].battery == nil)
+    let heat = Sensors.hottest([("PMU tdie1", 40), ("PMU tdie2", 51), ("PMU tdev1", 90), ("PMU2 tdie3", -2), ("NAND CH0 temp", 30)])
+    expect(heat.chip == 51 && heat.storage == 30 && heat.battery == nil)
+    print("  sensors: \(Sensors.hottest(Sensors.read()))")
+}
+
+/// The same scripts Sift gives macOS, run without a password on a throwaway file.
+func loginPictureGoesBackExactly() async throws {
+    let home = try fixture(["it's here/Wallpaper.png": 700, "bad.txt": 10])
+    let target = home + "/it's here/Wallpaper.png", saved = home + "/saved.png", files = FileManager.default
+    defer { _ = lchflags(target, 0); try? files.removeItem(atPath: home) }
+    let old = files.contents(atPath: target)
+    try files.copyItem(atPath: target, toPath: saved)
+    expect(!LoginPicture.convert(home + "/bad.txt", to: home + "/x.png"))
+    expect(LoginPicture.convert("/System/Library/CoreServices/DefaultDesktop.heic", to: home + "/new.png") || LoginPicture.convert("/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericFolderIcon.icns", to: home + "/new.png"))
+    for _ in 0..<2 { expect(await Command.run("/bin/sh", ["-c", LoginPicture.setScript(home + "/new.png", target)]).status == 0) }
+    var info = stat()
+    expect(lstat(target, &info) == 0 && info.st_flags & UInt32(UF_IMMUTABLE) != 0 && files.contents(atPath: target) == files.contents(atPath: home + "/new.png"))
+    expect(await Command.run("/bin/sh", ["-c", LoginPicture.restoreScript(saved, target)]).status == 0)
+    expect(files.contents(atPath: target) == old && lstat(target, &info) == 0 && info.st_flags & UInt32(UF_IMMUTABLE) == 0)
+}
+
+func firefoxKeepsBookmarks() async throws {
+    let home = try fixture(["Library/Application Support/Firefox/Profiles/a.default/prefs.js": 5, "backups/x": 1])
+    defer { try? FileManager.default.removeItem(atPath: home) }
+    let path = home + "/Library/Application Support/Firefox/Profiles/a.default/places.sqlite"
+    func sql(_ text: String) async -> String { let r = await Command.run("/usr/bin/sqlite3", [path, text]); expect(r.status == 0); return r.output.trimmingCharacters(in: .whitespacesAndNewlines) }
+    _ = await sql("""
+    CREATE TABLE moz_origins(id INTEGER PRIMARY KEY, host TEXT); CREATE TABLE moz_places(id INTEGER PRIMARY KEY, url TEXT, visit_count INTEGER, last_visit_date INTEGER, foreign_count INTEGER, origin_id INTEGER);
+    CREATE TABLE moz_historyvisits(id INTEGER PRIMARY KEY, place_id INTEGER); CREATE TABLE moz_bookmarks(id INTEGER PRIMARY KEY, fk INTEGER, title TEXT); CREATE TABLE moz_inputhistory(place_id INTEGER, input TEXT);
+    INSERT INTO moz_origins VALUES(1,'kept.com'),(2,'gone.com'); INSERT INTO moz_places VALUES(1,'https://kept.com',3,9,1,1),(2,'https://gone.com',5,9,0,2),(3,'https://kept.com/odd',1,9,0,1);
+    INSERT INTO moz_historyvisits VALUES(1,1),(2,2); INSERT INTO moz_bookmarks VALUES(1,NULL,'folder'),(2,1,'Kept'),(3,3,'Odd'); INSERT INTO moz_inputhistory VALUES(2,'go');
+    """)
+    expect(await FirefoxHistory.clear(home: home, backups: home + "/backups").ok)
+    expect(await sql("SELECT group_concat(id || ':' || visit_count) FROM moz_places") == "1:0,3:0")
+    expect(await sql("SELECT (SELECT count(*) FROM moz_historyvisits), (SELECT count(*) FROM moz_bookmarks), (SELECT group_concat(host) FROM moz_origins), (SELECT count(*) FROM moz_inputhistory)") == "0|3|kept.com|0")
+    expect(FileManager.default.contents(atPath: path)?.range(of: Data("gone.com".utf8)) == nil)
+    expect(try FileManager.default.contentsOfDirectory(atPath: home + "/backups").filter { $0.hasSuffix(".sqlite") }.count == 1)
+}
+
+/// Runs only when a throwaway disk image with this name is connected.
+func diskHidesAndShows() async {
+    let path = "/Volumes/Sift Test Disk"
+    expect(!Disks.list().contains { $0.path == "/" || $0.path == "/Volumes/Recovery" })
+    let refused = await Disks.setHidden(true, "/Volumes/No such disk; x")
+    expect(refused != nil)
+    guard FileManager.default.fileExists(atPath: path) else { return }
+    for hide in [true, false] {
+        let problem = await Disks.setHidden(hide, path)
+        expect(problem == nil && Disks.list().first { $0.path == path }?.isHidden == hide)
+    }
+    print("  test disk hidden and shown again")
+}
+
+@main struct Checks {
+    static func main() async throws {
+        try countsOnlyHiddenContent()
+        try countsFlaggedFoldersAndHardLinksOnce()
+        try unreadableFolderDoesNotCorruptTotals()
+        try await limitedAccessSkipsProtectedFolders()
+        judgesApps()
+        runningAppsAreNotCalledUnused()
+        leftoverMatchingIsCautious()
+        missingProgramDetection()
+        try guardRefusesDangerousPaths()
+        guardProtectsSystemApps()
+        try trashThenPutBack()
+        try await duplicatesAlwaysKeepACopy()
+        try await duplicatesProtectMusicLibrary()
+        try cleanupFindsOnlyProvenItems()
+        copiesKeepSharedData()
+        try languagesComeOutAndGoBack()
+        try languagesNeverBreakAStrictApp()
+        languageCodes()
+        labelsMatchSensitivity()
+        foldersHaveOneNameAndATrail()
+        try privateItemsAreExactAndOptIn()
+        try permanentJobsStayInTheirFolder()
+        jobsAskWhenTheyShould()
+        try await settingsGoBackExactly()
+        try await toolsGiveKnownAnswers()
+        await brewAnswersAreReadRight()
+        try await monitorReadsPlausibleNumbers()
+        try await extrasAreCareful()
+        try await loginPictureGoesBackExactly()
+        try await firefoxKeepsBookmarks()
+        await diskHidesAndShows()
+        print(failures == 0 ? "All 31 checks passed" : "\(failures) expectations failed")
+        exit(failures == 0 ? 0 : 1)
+    }
+}

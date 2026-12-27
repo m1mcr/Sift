@@ -1,0 +1,17 @@
+.build/
+dist/
+.DS_Store
+.swiftpm/
+xcuserdata/
+*.xcodeproj/
+
+# Never publish signing material or captured results
+*.p12
+*.pem
+*.key
+*.cer
+*.mobileprovision
+*.keychain*
+.env*
+screenshots/
+history.json

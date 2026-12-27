@@ -1,0 +1,38 @@
+# Sift
+
+One Mac app for finding what uses your space and removing it: caches, unused apps and their files, leftovers, duplicates, large folders and hidden files.
+
+Scanning changes nothing. Removals go to the Trash after you confirm, and History can put them back. Quick Sweep and Full Sweep bundle the common jobs. Unused languages are tried on a temporary copy of each app first, and any app can be protected with its lock.
+
+Every removal passes `SafetyGuard` in `Sources/SiftCore/Removal.swift`.
+
+- Build the app: `./scripts/build-app.sh`, which creates `dist/Sift.app`
+- Run the checks: `swift run SiftChecks`
+- Print results in the terminal: `dist/Sift.app/Contents/MacOS/Sift --report` (add `--limited` to skip protected folders)
+
+Without Full Disk Access, Sift skips protected folders and says so. The app is signed locally, so
+macOS may ask you to turn on Full Disk Access again after a rebuild.
+
+## Signing
+
+`scripts/build-app.sh` signs with the "Sift Local Signing" key in the login keychain, so macOS keeps Full Disk Access across updates. Without that key it still builds, but the access resets each time. To undo it, delete "Sift Local Signing" in Keychain Access.
+
+## Safety labels
+
+`Explanations.swift` decides the label beside each file, and `SafetyGuard` decides what may be removed. Both take their list of macOS folders from `SystemFolders.swift`.
+
+## Settings, Maintenance, Homebrew and Live Monitor
+
+- **Private data** (`PrivateData.swift`): history, cookies, backups and similar are never selected by default. `Exceptions.swift` lists the only protected paths they may touch.
+- **Maintenance** (`Maintenance.swift`): the "Clean system files" jobs delete for good. Jobs that need a password run a fixed script through macOS's own password window.
+- **Mac Settings** (`Tweaks.swift`): Sift stores each setting's earlier value before changing it, so Undo restores it exactly.
+- **Homebrew** (`Homebrew.swift`): everything goes through `brew`. Uninstalling there skips the Trash.
+- **Live Monitor** (`Monitor.swift`): measures every 2 seconds, only while its page is open.
+
+## Protections, login picture, disks and sensors
+
+- **Protections** (`Extras.swift`): the firewall and Gatekeeper switches read macOS's answer back after each change, and turning one off asks first.
+- **Login picture**: Sift saves the current picture, then locks its own so macOS doesn't replace it. Put Back reverses both.
+- **Firefox history**: edits `places.sqlite` and keeps every bookmarked page. A copy goes to the Trash first.
+- **Temperatures**: read through private IOKit calls, looked up at run time. If Apple removes them, the card disappears.
+- **Older switches**: names not found in macOS 27, so they may do nothing.
