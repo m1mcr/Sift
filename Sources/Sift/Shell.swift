@@ -8,6 +8,26 @@ struct RootView: View {
     static let bar: CGFloat = 52
 
     var body: some View {
+        // The window has a fixed smallest size, so it never needs to measure a whole page to find one.
+        GeometryReader { _ in screen }
+        .ignoresSafeArea()
+        .tint(Theme.control)
+        .onExitCommand { model.back() }
+        .sheet(item: $model.request) { RemovalSheet(model: model, request: $0) }
+        .asks(model, inReview: false)
+        .alert(item: $model.notice) { Alert(title: Text($0.title), message: Text($0.message)) }
+        .frame(minWidth: 820, minHeight: 540)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.refreshDisk(); model.checkTrash()
+        }
+        .onAppear { model.restore() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { note in
+            guard let window = note.object as? NSWindow, window.identifier?.rawValue.contains("main") == true else { return }
+            if window.occlusionState.contains(.visible) { model.watcher.start() } else { model.watcher.stop() }
+        }
+    }
+
+    private var screen: some View {
         ZStack(alignment: .top) {
             VStack(spacing: 0) {
                 TopBar(model: model).frame(height: Self.bar)
@@ -36,21 +56,7 @@ struct RootView: View {
             }
             if model.isFinding { FindBox(model: model).transition(.opacity) }
         }
-        .ignoresSafeArea()
-        .tint(Theme.control)
-        .onExitCommand { model.back() }
-        .sheet(item: $model.request) { RemovalSheet(model: model, request: $0) }
-        .asks(model, inReview: false)
-        .alert(item: $model.notice) { Alert(title: Text($0.title), message: Text($0.message)) }
-        .frame(minWidth: 820, minHeight: 540)
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            model.refreshDisk(); model.checkTrash()
-        }
-        .onAppear { model.restore() }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { note in
-            guard let window = note.object as? NSWindow, window.identifier?.rawValue.contains("main") == true else { return }
-            if window.occlusionState.contains(.visible) { model.watcher.start() } else { model.watcher.stop() }
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -306,6 +312,9 @@ struct PageFrame: View {
     @ObservedObject var model: Model
     let page: Page
     @FocusState private var isFiltering: Bool
+    /// The title and buttons answer a click at once. A long list takes longer to lay out, so it follows a moment later.
+    private final class Turn: ObservableObject { @Published var isListed = false }
+    @StateObject private var turn = Turn()
 
     var body: some View {
         let isTight = (NSApp.keyWindow ?? NSApp.windows.first { $0.isVisible })?.frame.height ?? 680 < 620
@@ -353,7 +362,7 @@ struct PageFrame: View {
     }
 
     @ViewBuilder private var content: some View {
-        if let deck = model.deck { DeckView(model: model, deck: deck) } else { list }
+        if let deck = model.deck { DeckView(model: model, deck: deck) } else if turn.isListed { list } else { Color.clear.onAppear { DispatchQueue.main.async { turn.isListed = true } } }
     }
 
     @ViewBuilder private var list: some View {
