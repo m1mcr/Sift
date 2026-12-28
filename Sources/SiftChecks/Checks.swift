@@ -1007,6 +1007,7 @@ func hugeSizesDoNotOverflow() {
         judgesApps()
         rowsKeepToScale()
         lowSpaceWarnsOnce()
+        try cloudCopiesOnlyLeaveWhenSafe()
         runningAppsAreNotCalledUnused()
         leftoverMatchingIsCautious()
         missingProgramDetection()
@@ -1085,4 +1086,35 @@ func lowSpaceWarnsOnce() {
     // A clock that went back doesn't silence it for good.
     expect(rule.check(free: 1, now: at(-9000)))
     var none = LowSpace(limit: 0); expect(!none.check(free: 0, now: start))
+}
+
+/// With a made-up iCloud: a folder that only pretends. The real one is never opened.
+func cloudCopiesOnlyLeaveWhenSafe() throws {
+    var good = CloudCopies.Facts(); let day = Date(timeIntervalSince1970: 1_700_000_000)
+    good.isPlainFile = true; good.isInCloud = true; good.isUploaded = true; good.isUploading = false; good.isCurrent = true; good.isDownloading = false; good.hasConflict = false; good.hasError = false; good.isKeptOut = false; good.size = 9_000_000; good.changed = day
+    expect(CloudCopies.refusal(good) == nil && CloudCopies.refusal(CloudCopies.Facts()) != nil)
+    let wrong: [(inout CloudCopies.Facts) -> Void] = [{ $0.isPlainFile = false }, { $0.isInCloud = false }, { $0.isUploaded = false }, { $0.isUploading = true }, { $0.isCurrent = false }, { $0.isDownloading = true }, { $0.hasConflict = true }, { $0.hasError = true }, { $0.isKeptOut = true }, { $0.size = 0 }, { $0.changed = nil }]
+    for spoil in wrong { var facts = good; spoil(&facts); expect(CloudCopies.refusal(facts) != nil) }
+
+    let fm = FileManager.default, home = fm.temporaryDirectory.path + "/SiftCloud-" + UUID().uuidString, drive = home + "/Library/Mobile Documents/com~apple~CloudDocs"
+    defer { try? fm.removeItem(atPath: home) }
+    for folder in [drive + "/a", drive + "/Pack.app", home + "/Documents", home + "/Elsewhere"] { try fm.createDirectory(atPath: folder, withIntermediateDirectories: true) }
+    let data = Data(count: 6_000_000), paths = [drive + "/a/one.mov", drive + "/a/two.mov", home + "/Documents/three.mov", home + "/Elsewhere/four.mov", drive + "/Pack.app/five", drive + "/.hidden"]
+    for path in paths { try data.write(to: URL(fileURLWithPath: path)) }
+    try Data(count: 10).write(to: URL(fileURLWithPath: drive + "/small")); try fm.createSymbolicLink(atPath: drive + "/link", withDestinationPath: home + "/Elsewhere")
+    // An ordinary file on this Mac is never taken for one in iCloud.
+    expect(CloudCopies.refusal(CloudCopies.facts(paths[0])) != nil); expect(CloudCopies.find(access: access, home: home).isEmpty)
+    let pretend: (String) -> CloudCopies.Facts = { path in var facts = good; if path.hasSuffix("two.mov") { facts.isUploaded = false }; return facts }
+    let found = CloudCopies.find(access: access, home: home, facts: pretend)
+    expect(Set(found.map(\.name)) == ["one.mov", "three.mov"])
+    expect(CloudCopies.find(access: ScanAccess(fullDiskAccess: false, home: home), home: home, facts: pretend).isEmpty)
+
+    func file(_ path: String, _ changed: Date = day) -> CloudCopies.Found { .init(path: path, size: 9, changed: changed, opened: nil) }
+    var asked: [String] = []; struct No: Error {}
+    let all = [file(paths[0]), file(paths[1]), file(paths[0], day.addingTimeInterval(1)), file(paths[3]), file(drive + "/../../../Elsewhere/four.mov"), file(drive + "/link/four.mov"), file(paths[2])]
+    let done = CloudCopies.letGo(all, home: home, facts: pretend) { url in if url.path.hasSuffix("three.mov") { throw No() }; asked.append(url.path) }
+    expect(asked == [paths[0]] && done.freed.map(\.path) == [paths[0]] && done.stayed.count == 6)
+    expect(paths.allSatisfy(fm.fileExists(atPath:)))
+    // Even Apple's own call refuses a file that isn't in iCloud, and the file is still there.
+    let real = CloudCopies.letGo([file(paths[0])], home: home, facts: pretend); expect(real.freed.isEmpty && fm.contents(atPath: paths[0]) == data)
 }

@@ -514,6 +514,7 @@ extension Model {
         case .history: !history.isEmpty
         case .grew: !grewRows.isEmpty
         case .system: systemData != nil
+        case .cloud: hasFullAccess && cloudFiles?.isEmpty == false
         case .monitor: true
         case .brew: brew.report != nil
         default: false
@@ -545,6 +546,7 @@ extension Model {
                 Place(id: group.id, name: (group.paths[0] as NSString).lastPathComponent, size: group.whole, tone: .mid,
                       children: group.paths.map { Place(id: $0, name: ($0 as NSString).lastPathComponent, size: group.size, tone: duplicateChosen.contains($0) ? .go : .pale, path: $0) })
             }, in: "duplicates", limit: 24, tone: .dim)
+        case .cloud: top = Place.gather((cloudFiles ?? []).filter { matches($0.path) }.map { Place(id: $0.path, name: $0.name, size: $0.size, tone: .mid, path: $0.path) }, in: "cloud", tone: .dim)
         case .system: top = systemData.map(systemPlaces) ?? []
         case .grew: top = Place.gather(grewRows.map { Place(id: $0.id, name: $0.name, size: abs($0.by), tone: $0.by > 0 ? .pale : .hole) }, in: "grew", tone: .dim)
         case .monitor:
@@ -596,6 +598,7 @@ extension Model {
             if canClean(item) { if chosen.contains(item.id) { chosen.remove(item.id) } else { chosen.insert(item.id) } }
             openGroups.insert(item.category.group.rawValue)
         case .apps: if let path = place.path { selected = [path]; spot = path }
+        case .cloud: if place.id.hasPrefix("/") { selected = [place.id]; spot = place.id }
         case .system: if place.id.hasPrefix("system:") { selected = [place.id]; spot = place.id }
         case .grew: if grewRows.contains(where: { $0.id == place.id }) { selected = [place.id]; spot = place.id }
         case .brew: if place.id.hasPrefix("brew:") { selected = [String(place.id.dropFirst(5))] }

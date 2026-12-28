@@ -18,7 +18,7 @@ struct Destination: Identifiable {
         let words: [Page: String] = [
             .cleanup: "cache junk logs clear", .apps: "uninstall remove bloat protect lock", .leftovers: "orphan removed apps", .duplicates: "copies identical same files",
             .languages: "localisation localization translations", .background: "launch agents daemons startup login items",
-            .system: "other storage macos update installer snapshot swap logs preboot", .grew: "growth compare days bigger larger new shrank timeline", .explorer: "disk usage biggest largest tree", .find: "search file text inside", .hidden: "library invisible dotfiles",
+            .cloud: "icloud drive offload optimise optimize download evict local copy", .system: "other storage macos update installer snapshot swap logs preboot", .grew: "growth compare days bigger larger new shrank timeline", .explorer: "disk usage biggest largest tree", .find: "search file text inside", .hidden: "library invisible dotfiles",
             .monitor: "cpu processor memory ram network battery temperature bluetooth activity", .info: "hardware model serial firmware security",
             .maintenance: "repair fix rebuild onyx", .settings: "tweaks preferences defaults", .brew: "packages update cask formula",
             .tools: "checksum manual schedule", .history: "put back undo restore trash recover",

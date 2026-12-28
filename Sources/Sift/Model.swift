@@ -5,7 +5,7 @@ import SwiftUI
 
 enum Page: String, CaseIterable, Identifiable {
     case overview = "Overview", cleanup = "Clean Up", languages = "Languages", apps = "Apps", leftovers = "Leftovers"
-    case grew = "What Grew", system = "System Data", explorer = "Folder Sizes", duplicates = "Duplicates", hidden = "Hidden Files"
+    case grew = "What Grew", system = "System Data", explorer = "Folder Sizes", duplicates = "Duplicates", cloud = "iCloud Copies", hidden = "Hidden Files"
     case background = "Background Items", maintenance = "Maintenance", settings = "Mac Settings", find = "Find", tools = "File Tools", info = "System Info", brew = "Homebrew", monitor = "Live Monitor", history = "History"
     var id: String { rawValue }
     var area: Area? { Area.allCases.first { $0.pages.contains(self) } }
@@ -21,7 +21,7 @@ enum Area: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var pages: [Page] {
         switch self {
-        case .clear: [.cleanup, .apps, .leftovers, .duplicates, .languages, .background]
+        case .clear: [.cleanup, .apps, .leftovers, .duplicates, .cloud, .languages, .background]
         case .look: [.grew, .explorer, .system, .find, .hidden, .monitor, .info]
         case .tune: [.maintenance, .settings, .brew, .tools]
         }
@@ -66,6 +66,11 @@ struct Notice: Identifiable {
     @Published var hovered: String?
     @Published var isSettingWarning = false
     let space = SpaceModel()
+    /// Files that are safely in iCloud and also here. Looked for when asked.
+    @Published var cloudFiles: [CloudCopies.Found]?
+    @Published var isReadingCloud = false
+    @Published var cloudToConfirm: [CloudCopies.Found] = []
+    var cloudHooks = CloudHooks(), cloudTask: Task<Void, Never>?
     private var pointed: String?
     /// The pointer leaving a group only undoes what the pointer did, so it can't undo the arrow keys.
     func point(at group: String, _ isInside: Bool) {
