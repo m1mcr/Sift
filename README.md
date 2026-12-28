@@ -15,12 +15,21 @@ macOS may ask you to turn on Full Disk Access again after a rebuild.
 
 ## Finding your way
 
-Home shows the disk as 500 grains, in groups that never count the same bytes twice. Click a group to open its page, and its grains follow into the heading. Everything else is in three places: Clear, Look and Tune. History is behind the clock button.
+Home shows the whole disk as grains, in groups that never count the same bytes twice. Click, scroll or pinch to travel into a group, a folder and a single file. The scale of one grain is always stated. Shift-drag gathers things into your hand.
+
+Choose What Goes (Command-E) is a sieve you set by size, age, label and kind. What falls through is only a proposal, and nothing moves until the usual review is confirmed. macOS and locked items never pass, an unknown age is held, and anything you keep by hand stays even when an app that passes would have taken it along.
+
+Command-L switches to the plain view: the same features as lists. It is the default with VoiceOver, and on a Mac without Metal.
+
+Everything else is in three places: Clear, Look and Tune. History is behind the clock button.
 
 Clean Up, Leftovers and Duplicates can also be gone through one at a time (Command-D). Keep and Let go only record a choice. Nothing moves until the usual review is confirmed.
 
 - `Sources/SiftField`: the arithmetic behind the grains and the one-at-a-time choices, with no interface, so the checks cover it
-- `Field.swift`: draws and moves the grains. The drop into the Trash is only shown for files that really moved.
+- `Mesh.swift` and `World.swift` in `SiftField`: what may pass, and where every place sits
+- `WorldView.swift`: draws the grains with Metal. The shader is compiled when the app opens, so the Command Line Tools are enough to build it. It draws nothing once things are still.
+- `World.swift` and `WorldHome.swift`: moving through the disk, picking things up, and the sieve
+- `Field.swift`: the grains of the plain view. The drop into the Trash is only shown for files that really moved.
 - `Deck.swift`: one at a time
 - `Grains.swift`: ticks, switches, shares and the Live Monitor charts
 - `Shell.swift`: the window, Home, the lists of pages and each page's heading

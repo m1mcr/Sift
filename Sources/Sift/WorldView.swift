@@ -20,6 +20,8 @@ struct Picture: Equatable {
 
 struct WorldSurface: NSViewRepresentable {
     let world: World
+    /// The renderer is built to one side, and this redraws once it's there.
+    let isReady: Bool
     let scene: Picture
     let area: CGRect
     func makeNSView(context: Context) -> WorldView { let view = WorldView(); view.world = world; world.view = view; return view }
@@ -33,7 +35,13 @@ final class WorldView: NSView, CALayerDelegate {
     private struct Eye { var scale = SIMD2<Float>(0, 0), offset = SIMD2<Float>(0, 0), size = SIMD2<Float>(0, 0), time: Float = 0, span: Float = 1, fall: Float = 0, sway: Float = 0, clock: Float = 0, rects: UInt32 = 0, pixels: Float = 2, line: Float = -1 }
 
     /// Shared by every window, and nil where the Mac can't do this. Then Sift shows its plain view.
-    static let kit: (device: MTLDevice, queue: MTLCommandQueue, grains: MTLRenderPipelineState, discs: MTLRenderPipelineState)? = {
+    struct Kit: @unchecked Sendable { let device: MTLDevice, queue: MTLCommandQueue, grains: MTLRenderPipelineState, discs: MTLRenderPipelineState }
+    private(set) static var kit: Kit?
+    /// Building it takes a moment the first time, so that happens to one side while the window opens.
+    static func prepare(_ done: @escaping @MainActor (Bool) -> Void) {
+        Task.detached(priority: .userInitiated) { let made = make(); await MainActor.run { kit = made; done(made != nil) } }
+    }
+    nonisolated private static func make() -> Kit? {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(),
               let library = try? device.makeLibrary(source: shader, options: nil) else { return nil }
         func pipe(_ name: String) -> MTLRenderPipelineState? {
@@ -46,8 +54,8 @@ final class WorldView: NSView, CALayerDelegate {
             return try? device.makeRenderPipelineState(descriptor: plan)
         }
         guard let grains = pipe("grain"), let discs = pipe("disc") else { return nil }
-        return (device, queue, grains, discs)
-    }()
+        return Kit(device: device, queue: queue, grains: grains, discs: discs)
+    }
 
     weak var world: World?
     private let metal = CAMetalLayer(), names = CALayer()
@@ -72,7 +80,7 @@ final class WorldView: NSView, CALayerDelegate {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true; layerContentsRedrawPolicy = .never
-        metal.device = Self.kit?.device; metal.pixelFormat = .bgra8Unorm; metal.isOpaque = false; metal.framebufferOnly = true
+        metal.pixelFormat = .bgra8Unorm; metal.isOpaque = false; metal.framebufferOnly = true
         metal.maximumDrawableCount = 2; metal.delegate = self
         layer?.addSublayer(metal); layer?.addSublayer(names)
         loop.fillColor = NSColor.white.withAlphaComponent(0.08).cgColor; loop.strokeColor = NSColor(hex: 0xDCE8E6).cgColor; loop.lineWidth = 1.5
@@ -118,6 +126,8 @@ final class WorldView: NSView, CALayerDelegate {
     // MARK: Showing a scene
 
     func show(_ new: Picture, in rect: CGRect) {
+        guard let kit = Self.kit else { return }
+        if metal.device == nil { metal.device = kit.device }
         guard rect.width > 40, rect.height > 40, new != scene || rect != area else { return }
         let old = scene, oldArea = area, isFirst = area == .zero
         scene = new; area = rect
@@ -139,7 +149,7 @@ final class WorldView: NSView, CALayerDelegate {
         }
         var step: Int? = spot
         while let at = step { if scene.lit.contains(scene.spots[at].place.id) { return 1.12 }; step = scene.spots[at].parent }
-        return 0.38
+        return 0.5
     }
 
     private func home(for index: Int) -> (x: Double, y: Double, zoom: Double) {
@@ -150,7 +160,7 @@ final class WorldView: NSView, CALayerDelegate {
         return spot.grains > 0 ? (spot.x, spot.y, limit * 0.97) : (spot.x, spot.y - spot.radius * WorldLayout.inner.lift, limit / WorldLayout.inner.reach * 0.98)
     }
     func fly(to index: Int, at once: Bool = false) {
-        let end = home(for: index)
+        let end = home(for: index); steersAfter = false
         if once || isStill || eye.zoom <= 1 { eye = end; aim = nil } else { aim = end }
         wake()
     }
@@ -181,6 +191,7 @@ final class WorldView: NSView, CALayerDelegate {
             for (i, grain) in oldGrains.enumerated() { byLeaf[Int(grain.leaf)].append(i) }
             for (spot, leaf) in oldLeaves {
                 kept[old.spots[spot].place.id] = old.spots[spot]
+                if let path = old.spots[spot].place.origin ?? old.spots[spot].place.path { held["@" + path, default: []] += byLeaf[leaf] }
                 var step: Int? = spot
                 while let at = step { if at > 0 || old.kind != .disk { held[old.spots[at].place.id, default: []] += byLeaf[leaf] }; step = old.spots[at].parent }
             }
@@ -189,12 +200,15 @@ final class WorldView: NSView, CALayerDelegate {
         var next: [Grain] = []; next.reserveCapacity(scene.spots.reduce(0) { $0 + $1.grains })
         var noise = SystemRandomNumberGenerator()
         let still = isStill
+        var hasMoved = false
         for (index, spot) in scene.spots.enumerated() where spot.grains > 0 {
             let leaf = leaves.count, n = spot.grains, id = spot.place.id
             leafOf[index] = leaf
             leaves.append(Leaf(ring: spot.place.tone == .hole || spot.place.tone == .gone ? 1 : 0)); goal.append(1)
             // The nearest thing that was there before: itself, or whatever it was part of.
             var source = held[id], isSame = kept[id].map { sameWorld && abs($0.x - spot.x) < 1e-9 && abs($0.radius - spot.radius) < 1e-9 } ?? false, isInside = false
+            // Something that moved keeps its own grains, so they really do travel to the Trash and back.
+            if source == nil, let path = spot.place.origin ?? spot.place.path, let same = held["@" + path] { source = same; hasMoved = hasMoved || sameWorld && spot.place.origin != nil }
             if source == nil {
                 var step = spot.parent
                 while let at = step, source == nil { source = held[scene.spots[at].place.id]; if source != nil, sameWorld { isInside = true }; step = scene.spots[at].parent }
@@ -215,11 +229,11 @@ final class WorldView: NSView, CALayerDelegate {
                     let out = ((Double(i) + 0.5) / Double(n)).squareRoot(), turn = Double(i) * 2.399963229728653
                     x = cx + cos(turn) * reach * out; y = cy + sin(turn) * reach * out
                     // A pile is highest in the middle, and lit from the upper left.
-                    mound = (1 - out * out).squareRoot() * 0.75 + 0.22 * (-cos(turn) - sin(turn)) * out * 0.7
+                    mound = (1 - out * out).squareRoot() * 0.55 + 0.40 * (-cos(turn) - sin(turn)) * out * 0.75
                 }
                 // No two grains are quite alike, or a pile would look woven rather than poured.
                 let speck = Double.random(in: -1...1, using: &noise), nudge = Double.random(in: -1...1, using: &noise) * size * 0.34, nudge2 = Double.random(in: -1...1, using: &noise) * size * 0.34
-                let paint = Self.pack(ink, 0.80 + 0.30 * mound + 0.13 * speck), to = SIMD2(Float(x + nudge), Float(y + nudge2)), r1 = Float(size * (0.90 + 0.13 * speck + 0.08 * mound))
+                let paint = Self.pack(ink, 0.84 + 0.40 * mound + 0.10 * speck), to = SIMD2(Float(x + nudge), Float(y + nudge2)), r1 = Float(size * (0.90 + 0.13 * speck + 0.08 * mound))
                 var grain = Grain(from: to, to: to, r0: r1, r1: r1, c0: paint, c1: paint, leaf: UInt32(leaf), delay: 0)
                 if still { next.append(grain); continue }
                 if isSame { grain.r0 = r1 * 0.6 }
@@ -241,7 +255,7 @@ final class WorldView: NSView, CALayerDelegate {
         }
         grains = next
         isFalling = isFirst || scene.kind == .mesh && old.kind == .mesh
-        began = now; span = still ? 0 : isFirst ? 0.85 : isFalling ? 0.55 : 0.6
+        began = now; span = still ? 0 : isFirst ? 0.85 : isFalling ? 0.55 : hasMoved ? 1.0 : 0.6
         buffer = grains.isEmpty ? nil : Self.kit?.device.makeBuffer(bytes: grains, length: MemoryLayout<Grain>.stride * grains.count, options: .storageModeShared)
         for i in leaves.indices { leaves[i].light = 1 }
     }
@@ -265,7 +279,7 @@ final class WorldView: NSView, CALayerDelegate {
             // Zoom closes in evenly, so a long dive and a short one feel the same.
             let k = 1 - exp(-gap * 8.5), z = eye.zoom * pow(end.zoom / eye.zoom, k), left = (1 / z - 1 / end.zoom) / (1 / eye.zoom - 1 / end.zoom), part = left.isFinite && abs(end.zoom / eye.zoom - 1) > 0.01 ? 1 - left : k
             eye = (eye.x + (end.x - eye.x) * part, eye.y + (end.y - eye.y) * part, z)
-            if abs(end.zoom / eye.zoom - 1) < 0.0008, hypot(end.x - eye.x, end.y - eye.y) * eye.zoom < 0.3 { eye = end; aim = nil }
+            if abs(end.zoom / eye.zoom - 1) < 0.0008, hypot(end.x - eye.x, end.y - eye.y) * eye.zoom < 0.3 { eye = end; aim = nil; if steersAfter { steersAfter = false; steer() } }
             moves = true
         }
         for i in leaves.indices where leaves[i].light != goal[i] {
@@ -310,6 +324,11 @@ final class WorldView: NSView, CALayerDelegate {
             encoder.setRenderPipelineState(kit.discs)
             encoder.setVertexBytes(ground, length: 16 * ground.count, index: 0); encoder.setVertexBytes(&view, length: MemoryLayout<Eye>.stride, index: 1)
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: ground.count)
+        }
+        // Layers scroll, so they stop at the edge of their own space.
+        if scene.kind == .layers {
+            let k = Double(view.pixels), left = max(Int(Double(area.minX - 4) * k), 0), top = max(Int(Double(area.minY) * k), 0)
+            encoder.setScissorRect(MTLScissorRect(x: left, y: top, width: max(min(Int(Double(area.width + 8) * k), texture.width - left), 1), height: max(min(Int(Double(area.height) * k), texture.height - top), 1)))
         }
         if let buffer, !leaves.isEmpty, let states = kit.device.makeBuffer(bytes: leaves, length: MemoryLayout<Leaf>.stride * leaves.count, options: .storageModeShared) {
             encoder.setRenderPipelineState(kit.grains)
@@ -356,9 +375,9 @@ final class WorldView: NSView, CALayerDelegate {
             let at = screen(spot.x, spot.y), r = spot.radius * eye.zoom
             let shift = leafOf[index].map { leaves[$0].shift } ?? .zero
             let half = spot.box.map { (width: $0.width * eye.zoom / 2, height: $0.height * eye.zoom / 2) } ?? (width: r * 0.9, height: r)
-            guard half.width > 27, half.height > (spot.box == nil ? 27 : 13), at.x + half.width > 0, at.x - half.width < bounds.width, at.y > -20, at.y < bounds.height + 20 else { continue }
+            guard half.width > 27, half.height > (spot.box == nil ? 27 : 13), at.x + half.width > 0, at.x - half.width < bounds.width, at.y > -20, at.y < bounds.height + 20, scene.kind != .layers || at.y > area.minY + 8 && at.y < area.maxY - 8 else { continue }
             let big = spot.depth == 1 && scene.kind == .disk ? min(max(r * 0.17, 12), 26) : min(max(r * 0.14, 11), 18), room = CGFloat(half.width * 2 - 10)
-            guard let label = label(spot, spot.grains == 0 ? min(big.rounded(), 15) : big.rounded(), spot.grains == 0 ? CGFloat(r * 1.5) : room, isShort: spot.box != nil && half.height < 24) else { continue }
+            guard let label = label(spot, spot.grains == 0 ? min(big.rounded(), 15) : big.rounded(), spot.grains == 0 ? max(CGFloat(r * 1.5), 84) : room, isShort: spot.box != nil && half.height < 24) else { continue }
             if scene.kind == .disk, scene.focus > 0, let leaf = leafOf[index], goal[leaf] < 0.3 { continue }
             // Over a pile, or below what a place holds.
             let low = spot.grains == 0 ? r * 0.79 : 0
@@ -374,7 +393,7 @@ final class WorldView: NSView, CALayerDelegate {
     private func layerTitle(_ spot: Spot, _ used: inout Set<String>) {
         guard let box = spot.box, let label = label(spot, 13, area.width - 20, isShort: true) else { return }
         let at = screen(spot.x - box.width / 2, spot.y - box.height / 2)
-        guard at.y > area.minY - 4, at.y < area.maxY + 20 else { return }
+        guard at.y > area.minY + 14, at.y < area.maxY else { return }
         label.layer.frame = CGRect(x: at.x + 2, y: at.y - label.height - 2, width: label.width, height: label.height)
         label.layer.isHidden = false; used.insert(spot.place.id)
     }
@@ -389,7 +408,9 @@ final class WorldView: NSView, CALayerDelegate {
         if !(isShort && spot.depth == 0) {
             func wide(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: nameFont]).width }
             var keep = name.count
-            while wide(name) > room, keep > 3 { keep -= 1; name = String(spot.place.name.prefix((keep + 1) / 2)) + "…" + String(spot.place.name.suffix(keep / 2)) }
+            while wide(name) > room, keep > 3 { keep -= 1; name = spot.place.name.prefix(keep).trimmingCharacters(in: .whitespaces) + "…" }
+            // A stub says less than nothing. Pointing at it gives the whole name.
+            if name != spot.place.name, keep < 6 { return nil }
         }
         let text = NSMutableAttributedString(string: name, attributes: [.font: nameFont, .foregroundColor: NSColor.white, .paragraphStyle: line])
         text.append(NSAttributedString(string: (isShort ? "  " : "\n") + bytes(spot.place.size), attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: max(size * 0.86, 10.5), weight: .medium), .foregroundColor: isGo ? NSColor(hex: 0xD2E34C) : NSColor(hex: 0xC4DAD8), .paragraphStyle: line]))
@@ -491,6 +512,18 @@ final class WorldView: NSView, CALayerDelegate {
     }
     override func magnify(with event: NSEvent) { zoom(by: 1 + Double(event.magnification), around: point(event)) }
 
+    /// The zoom buttons and keys: one smooth step.
+    func step(_ factor: Double) {
+        guard scene.kind == .disk else { return }
+        let from = aim ?? eye, fit = Double(area.height) / 2, smallest = scene.spots.map(\.radius).min() ?? 1, zoom = min(max(from.zoom * factor, fit), fit / smallest)
+        // Going out, the middle of the disk comes back into view.
+        let part = factor < 1 ? min(max((zoom - fit) / max(from.zoom - fit, 0.001), 0), 1) : 1
+        aim = (from.x * part, from.y * part, zoom); steersAfter = true
+        if isStill { eye = aim!; aim = nil; steer() }
+        wake()
+    }
+    private var steersAfter = false
+
     private func scroll(_ by: Double) {
         let bottom = scene.spots.map { $0.y + ($0.box?.height ?? 0) / 2 }.max() ?? 1
         eye.y = min(max(eye.y - by / eye.zoom, 0), max(bottom - 0.9, 0)); aim = nil; wake()
@@ -517,7 +550,7 @@ final class WorldView: NSView, CALayerDelegate {
         world?.steered(to: scene.spots[focus].place)
     }
 
-    private static let shader = """
+    nonisolated private static let shader = """
     #include <metal_stdlib>
     using namespace metal;
     struct Grain { packed_float2 from; packed_float2 to; float r0, r1; uint c0, c1; uint leaf; float delay; };

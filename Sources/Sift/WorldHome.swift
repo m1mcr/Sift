@@ -9,8 +9,12 @@ struct WorldLayer: View {
     @ObservedObject var monitor: MonitorModel
     let area: CGRect?
     var body: some View {
-        WorldSurface(world: world, scene: area.map { world.scene(in: $0.size) } ?? Picture(), area: area ?? .zero)
+        ZStack(alignment: .top) {
+        WorldSurface(world: world, isReady: world.isReady, scene: area.map { world.scene(in: $0.size) } ?? Picture(), area: area ?? .zero)
             .opacity(area == nil ? 0 : 1).allowsHitTesting(area != nil && !model.isFinding).accessibilityHidden(true)
+            // Deep inside, neighbours pass behind the top bar without showing through it.
+            if model.isHome, world.mesh == nil, world.focus != World.disk { Theme.deep.frame(height: RootView.bar).allowsHitTesting(false) }
+        }
     }
 }
 
@@ -27,10 +31,11 @@ struct WorldHome: View {
                     if world.mesh != nil { meshTitle(space.size) } else if world.focus == World.disk { title(space.size) } else { place(space.size) }
                 }
                 .padding(.horizontal, 32).padding(.top, 8).padding(.bottom, world.focus == World.disk ? 0 : 10)
-                .background { if world.focus != World.disk { LinearGradient(colors: [Theme.deep, Theme.deep.opacity(0.92), Theme.deep.opacity(0)], startPoint: .top, endPoint: .bottom).padding(.top, -RootView.bar).padding(.bottom, -26).allowsHitTesting(false) } }
+                .background { if world.focus != World.disk { LinearGradient(colors: [Theme.deep, Theme.deep.opacity(0.92), Theme.deep.opacity(0)], startPoint: .top, endPoint: .bottom).padding(.bottom, -26).allowsHitTesting(false) } }
                 HStack(spacing: 0) {
                     ZStack(alignment: .top) {
                         Color.clear.grainSlot(.world).padding(.horizontal, 24).padding(.vertical, 8)
+                        if world.mesh == nil, model.found != nil { ZoomButtons(world: world).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(.trailing, 28).padding(.bottom, 10) }
                         if world.mesh != nil { MeshLine().padding(.horizontal, 24).padding(.vertical, 8).allowsHitTesting(false) }
                     }
                     if world.mesh != nil { MeshPanel(world: world).frame(width: 268) }
@@ -54,11 +59,15 @@ struct WorldHome: View {
             if model.isScanning { Button("Stop") { model.cancel() }.buttonStyle(.quiet).help("Stop and keep the previous results") }
             else if model.found == nil { Button("Scan this Mac") { model.scan() }.buttonStyle(.main).lit(model.spot == "scan") }
             else {
-                Button("Set the Mesh") { world.openMesh() }.buttonStyle(.main).help("Choose what may fall through, by size, age, label and kind. Nothing moves until you review it.")
+                Button("Choose What Goes") { world.openMesh() }.buttonStyle(.main).lit(model.spot == "mesh").help("Choose what may fall through, by size, age, label and kind. Nothing moves until you review it.")
                 Button("Clean Up List") { model.open(.cleanup) }.buttonStyle(.quiet)
                 Button("Scan Again") { model.scan() }.buttonStyle(.quiet).lit(model.spot == "scan")
             }
-            Text(model.isScanning ? "Nothing changes while Sift looks" : "\(bytes(model.diskFree)) free. One grain is about \(bytes(world.grain))").monospacedDigit().foregroundStyle(Theme.soft).lineLimit(1).truncationMode(.middle).padding(.leading, 6)
+            ViewThatFits(in: .horizontal) {
+                Text(model.isScanning ? "Nothing changes while Sift looks" : "\(bytes(model.diskFree)) free. One grain is about \(bytes(world.grain))").lineLimit(1).fixedSize()
+                Text(model.isScanning ? "Nothing changes\nwhile Sift looks" : "\(bytes(model.diskFree)) free\nOne grain: \(bytes(world.grain))").font(.callout).lineLimit(2).fixedSize()
+            }
+            .monospacedDigit().foregroundStyle(Theme.soft).padding(.leading, 6)
             Spacer(minLength: 12)
             SweepPair(model: model)
         }
@@ -87,13 +96,13 @@ struct WorldHome: View {
     }
 
     @ViewBuilder private func meshTitle(_ size: CGSize) -> some View {
-        let passing = world.passing, total = Mesh.files(passing).reduce(0) { $0 + $1.size }
+        let passing = world.passing, total = world.passingFiles.reduce(0) { $0 + $1.size }
         HStack(alignment: .firstTextBaseline, spacing: 14) {
-            Text(passing.isEmpty ? "Nothing passes" : "\(bytes(total)) would pass").font(Theme.display(min(size.height * 0.1, 60))).foregroundStyle(.white).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5).accessibilityAddTraits(.isHeader)
+            Text(passing.isEmpty ? "Nothing would go" : "\(bytes(total)) would go").font(Theme.display(min(size.height * 0.1, 60))).foregroundStyle(.white).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             Button("Done") { world.mesh = nil }.buttonStyle(.quiet).help("Back to your disk (Esc)")
         }
-        Text("A trial run. Nothing moves until you confirm the review. Drag anything through the mesh, or back up to keep it.").foregroundStyle(Theme.soft).lineLimit(2)
+        Text("Set the sieve, and see what falls through. Drag anything across the line to decide it yourself. Nothing moves until you confirm the review.").foregroundStyle(Theme.soft).lineLimit(2)
     }
 }
 
@@ -115,6 +124,64 @@ struct SweepPair: View {
                 .help("Adds developer downloads, idle projects' build files and unused languages. You review the list first.")
         }
         .buttonStyle(.quiet).disabled(model.isPreparingSweep || model.isRemoving)
+    }
+}
+
+private struct ZoomButtons: View {
+    @ObservedObject var world: World
+    var body: some View {
+        VStack(spacing: 4) {
+            Button { world.zoom(1.8) } label: { Image(systemName: "plus").frame(width: 14, height: 14) }.help("Zoom in (⌘+)").accessibilityLabel("Zoom in").keyboardShortcut("+")
+            Button { world.zoom(1 / 1.8) } label: { Image(systemName: "minus").frame(width: 14, height: 14) }.help("Zoom out (⌘−)").accessibilityLabel("Zoom out").keyboardShortcut("-")
+        }
+        .buttonStyle(.quiet)
+    }
+}
+
+/// The same choice as a list, for the plain view: every setting, reason and lock, with a tick in place of dragging.
+struct MeshList: View {
+    @ObservedObject var model: Model
+    @ObservedObject var world: World
+    var body: some View {
+        let mesh = world.mesh ?? Mesh(), passing = world.passing, ids = Set(passing.map(\.id)), items = world.items.sorted { $0.size > $1.size }
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(passing.isEmpty ? "Nothing would go" : "\(bytes(world.passingFiles.reduce(0) { $0 + $1.size })) would go").font(Theme.display(44)).foregroundStyle(.white).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5).accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 8)
+                    Button("Done") { world.mesh = nil }.buttonStyle(.quiet).help("Back (Esc)")
+                }
+                Text("Set the sieve, or tick things yourself. Nothing moves until you confirm the review.").foregroundStyle(Theme.soft)
+            }
+            .padding(.horizontal, 32).padding(.top, 8).padding(.bottom, 14).environment(\.colorScheme, .dark)
+            HStack(spacing: 24) {
+                List {
+                    section("Would go", items.filter { ids.contains($0.id) }, mesh)
+                    section("Stays", items.filter { !ids.contains($0.id) }, mesh)
+                }
+                .quietList().padding(.top, 10).background(Theme.surface)
+                MeshPanel(world: world).frame(width: 268).padding(.bottom, 18).environment(\.colorScheme, .dark)
+            }
+        }
+    }
+    @ViewBuilder private func section(_ title: String, _ items: [Mesh.Item], _ mesh: Mesh) -> some View {
+        if !items.isEmpty {
+            Section("\(title) (\(items.count))") {
+                ForEach(items) { item in
+                    let answer = mesh.answer(item), goes = answer == .passes
+                    let why = switch answer { case .passes: item.detail; case .held(let why): why; case .locked(let why): why }
+                    Toggle(isOn: Binding { goes } set: { if $0 { world.mesh?.add(item) } else { world.mesh?.keep(item) } }) {
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 1) { Text(item.name).lineLimit(1).truncationMode(.middle); Text(why).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
+                            if case .locked = answer { Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary).accessibilityLabel("Locked") }
+                            Spacer(minLength: 8)
+                            SafetyBadge(advice: item.advice); SizeText(size: item.size)
+                        }
+                    }
+                    .toggleStyle(GrainTick(goes: true)).disabled({ if case .locked = answer { true } else { false } }()).plainRow()
+                }
+            }
+        }
     }
 }
 
@@ -188,6 +255,7 @@ struct GrainSlider: View {
     let count: Int, at: Int
     let name: String, value: String
     let set: (Int) -> Void
+    @FocusState private var isFocused: Bool
     var body: some View {
         GeometryReader { space in
             let step = space.size.width / CGFloat(max(count - 1, 1)), inset: CGFloat = 8, wide = space.size.width - inset * 2
@@ -205,6 +273,10 @@ struct GrainSlider: View {
             .accessibilityHidden(step < 0)
         }
         .frame(height: 20)
+        .overlay { if isFocused { Capsule().strokeBorder(Theme.soft, lineWidth: 1.5).padding(-3) } }
+        .focusable().focused($isFocused).focusEffectDisabled()
+        .onKeyPress(.leftArrow) { if at > 0 { set(at - 1) }; return .handled }
+        .onKeyPress(.rightArrow) { if at < count - 1 { set(at + 1) }; return .handled }
         .accessibilityRepresentation { Slider(value: Binding { Double(at) } set: { set(Int($0)) }, in: 0...Double(max(count - 1, 1)), step: 1) { Text(name) }.accessibilityValue(value) }
     }
 }

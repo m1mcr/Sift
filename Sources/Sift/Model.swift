@@ -115,7 +115,7 @@ struct Notice: Identifiable {
         if isFinding { isFinding = false }
         else if landing != nil { landing = nil }
         else if deck != nil { deck = nil }
-        else if isHome, world.isOn, world.back() { }
+        else if isHome, world.isOn || world.mesh != nil, world.back() { }
         else if index != nil { open(.overview) }
         else if page == .explorer, let last = trail.popLast() {
             go(last.page, keepsTrail: true)
@@ -358,6 +358,7 @@ struct Notice: Identifiable {
                 }
                 return (result, records)
             }.value
+            if !outcome.removed.isEmpty { world.finish() }
             history.insert(contentsOf: languageRecords + outcome.removed, at: 0)
             forget(outcome.removed.map(\.original))
             languages?.removeAll { app in languageRecords.contains { $0.original == app.path } }

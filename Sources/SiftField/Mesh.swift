@@ -63,7 +63,18 @@ public struct Mesh: Equatable, Sendable {
 
     public func passing(_ items: [Item], now: Date = Date()) -> [Item] { items.filter { answer($0, now: now) == .passes } }
 
-    /// What would go to the review: each path once, and nothing that is inside another path already there.
+    /// What would go to the review. Something kept by hand or locked also stays when it is part of something else that passes,
+    /// such as a cache that an app would have taken along.
+    public func files(from items: [Item], now: Date = Date()) -> [RemovalItem] {
+        let stays = Set(items.filter { item in
+            if case .locked = answer(item, now: now) { return true }
+            return kept.contains(item.id)
+        }.flatMap(\.parts).map(\.path))
+        func holds(_ outer: String, _ inner: String) -> Bool { inner == outer || inner.hasPrefix(outer + "/") }
+        return Self.files(passing(items, now: now)).filter { part in !stays.contains { holds(part.path, $0) || holds($0, part.path) } }
+    }
+
+    /// Each path once, and nothing that is inside another path already there.
     public static func files(_ items: [Item]) -> [RemovalItem] {
         var seen = Set<String>()
         let all = items.flatMap(\.parts), paths = Set(all.map(\.path))

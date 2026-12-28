@@ -14,7 +14,7 @@ struct RootView: View {
                 if !model.hasFullAccess { AccessBanner().environment(\.colorScheme, .dark).background(Theme.deep, ignoresSafeAreaEdges: []) }
                 Group {
                     if let area = model.index { IndexPage(model: model, area: area).id(area) }
-                    else if model.isHome { if model.world.isOn { WorldHome(model: model, world: model.world) } else { HomePage(model: model) } }
+                    else if model.isHome { if model.world.isOn { WorldHome(model: model, world: model.world) } else if model.world.mesh != nil { MeshList(model: model, world: model.world) } else { HomePage(model: model) } }
                     else { PageFrame(model: model, page: model.page).id(model.page) }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity).transition(.opacity)
@@ -145,6 +145,7 @@ struct HomePage: View {
                     else if model.found == nil { Button("Scan this Mac") { model.scan() }.buttonStyle(.main).lit(model.spot == "scan") }
                     else {
                         Button("Review") { model.open(.cleanup) }.buttonStyle(.main).help("Open Clean Up and choose what goes")
+                        Button("Choose What Goes") { model.setMesh() }.buttonStyle(.quiet).lit(model.spot == "mesh").help("Sort by size, age, label and kind")
                         Button("Scan Again") { model.scan() }.buttonStyle(.quiet).lit(model.spot == "scan")
                     }
                     Text(caption).monospacedDigit().foregroundStyle(Theme.soft).lineLimit(1).truncationMode(.middle).padding(.leading, 6)
@@ -224,7 +225,7 @@ struct IndexPage: View {
             let size = min(max((space.size.height - 40) / CGFloat(area.pages.count) * 0.52, 26), 50)
             ZStack(alignment: .topLeading) {
                 // Beside the names, never behind them.
-                if model.world.isOn { Color.clear.grainSlot(.world).padding(.leading, space.size.width * 0.56).padding(.trailing, 20).padding(.vertical, 24) }
+                if model.world.isOn { Color.clear.grainSlot(.world).padding(.leading, space.size.width * 0.63).padding(.trailing, 20).padding(.vertical, 24) }
                 else {
                     Color.clear.frame(width: space.size.height - 24, height: space.size.height - 24).grainSlot(.disc)
                         .offset(x: max(space.size.width * 0.58, space.size.width - space.size.height), y: 8)
@@ -330,7 +331,7 @@ struct PageFrame: View {
             }
             .padding(.horizontal, 24).padding(.bottom, 14).environment(\.colorScheme, .dark)
             HStack(spacing: 0) {
-            if model.pageHasWorld { WorldPane(model: model, world: model.world).frame(width: 284) }
+            if model.pageHasWorld { WorldPane(model: model, world: model.world).frame(minWidth: 224, idealWidth: 284, maxWidth: 284) }
             ScrollViewReader { reader in
                 content.frame(maxWidth: .infinity, maxHeight: .infinity)
                     .task(id: model.spot) {

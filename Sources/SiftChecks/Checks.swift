@@ -535,6 +535,74 @@ func oneAtATimeIsCareful() {
     expect(!music.letGo()); music.keep(); expect(music.letGo() && music.going == ["copy"])
 }
 
+func meshIsCareful() {
+    let now = Date(), old = now.addingTimeInterval(-400 * 86_400)
+    func item(_ id: String, _ kind: Mesh.Kind = .junk, _ advice: Advice = .rebuildable, _ size: Int64 = 100, at path: String? = nil, touched: Date? = nil, lock: String? = nil) -> Mesh.Item {
+        Mesh.Item(id: id, name: id, kind: kind, detail: "", advice: advice, parts: [RemovalItem(path: path ?? "/t/" + id, size: size)], touched: touched, lock: lock)
+    }
+    let safe = item("safe"), data = item("data", .junk, .appData), mine = item("mine", .junk, .personal), system = item("system", .junk, .system)
+    let locked = item("locked", lock: "Quit it first"), app = item("app", .apps, .app, touched: old, lock: nil), left = item("left", .leftovers, .appData)
+    let all = [safe, data, mine, system, locked, app, left]
+    // As it opens, only what can be made again passes.
+    var mesh = Mesh()
+    expect(mesh.passing(all, now: now).map(\.id) == ["safe"])
+    // Opened as wide as it goes, macOS and locked items still stay, also when dragged.
+    mesh.kinds = Set(Mesh.Kind.allCases); mesh.labels = Set(Advice.allCases)
+    expect(Set(mesh.passing(all, now: now).map(\.id)) == ["safe", "data", "mine", "app", "left"])
+    expect(!mesh.add(system) && !mesh.add(locked) && mesh.added.isEmpty)
+    for one in [system, locked] { if case .locked = mesh.answer(one, now: now) {} else { expect(false) } }
+    expect(!Mesh.choices.contains(.system))
+    // An unknown age is held, not guessed. A recent one is held too.
+    mesh.idleDays = 30
+    expect(mesh.passing(all, now: now).map(\.id) == ["app"])
+    expect(mesh.answer(item("new", touched: now), now: now) == .held("Changed too recently"))
+    expect(mesh.answer(item("later", touched: now.addingTimeInterval(9000)), now: now) != .passes)
+    mesh.idleDays = 0; mesh.smallest = 101
+    expect(mesh.passing(all, now: now).isEmpty && mesh.answer(item("big", .junk, .rebuildable, 101), now: now) == .passes)
+    // A hand overrules the settings both ways, but never a lock.
+    mesh = Mesh(); expect(mesh.add(mine)); mesh.keep(safe)
+    expect(mesh.passing(all, now: now).map(\.id) == ["mine"])
+    mesh.forgetHands(); expect(mesh.passing(all, now: now).map(\.id) == ["safe"])
+    // Nothing is counted twice, and what was kept or locked isn't taken along by something bigger.
+    let outer = item("outer", at: "/t/a"), inner = item("inner", at: "/t/a/b"), twin = item("twin", at: "/t/a"), near = item("near", at: "/t/ab")
+    mesh = Mesh(); expect(Set(mesh.files(from: [outer, inner, twin, near]).map(\.path)) == ["/t/a", "/t/ab"])
+    mesh.keep(inner); expect(mesh.files(from: [outer, inner, twin, near]).map(\.path) == ["/t/ab"])
+    let shut = item("shut", at: "/t/a/b", lock: "Open"); mesh = Mesh()
+    expect(mesh.files(from: [outer, shut, near]).map(\.path) == ["/t/ab"])
+    mesh.keep(outer); expect(mesh.files(from: [outer, inner, near]).map(\.path) == ["/t/ab"])
+}
+
+func worldAddsUpAtEveryLevel() {
+    var random = SystemRandomNumberGenerator()
+    func sizes(_ most: Int) -> [Int64] { (0..<Int.random(in: 1...most, using: &random)).map { _ in Int64.random(in: 1...90_000_000_000, using: &random) } }
+    for round in 0..<60 {
+        let aspect = [0.4, 1.0, 1.7, 2.6][round % 4]
+        for shape in [Optional(aspect), nil] {
+            let some = sizes(30), at = WorldLayout.pack(some, aspect: shape)
+            expect(at.allSatisfy { shape == nil ? ($0.x * $0.x + $0.y * $0.y).squareRoot() + $0.r <= 1.0001 : abs($0.x) + $0.r <= aspect * 1.0001 && abs($0.y) + $0.r <= 1.0001 })
+            for i in at.indices { for j in at.indices where j > i { let dx = at[i].x - at[j].x, dy = at[i].y - at[j].y; expect((dx * dx + dy * dy).squareRoot() >= (at[i].r + at[j].r) * 0.9999) } }
+        }
+        // Disk, groups, folders and files: each place is exactly what it holds, and so are its grains.
+        func place(_ id: String, _ depth: Int) -> Place {
+            guard depth < 4 else { return Place(id: id, name: id, size: sizes(1)[0], tone: .mid) }
+            let kids = (0..<Int.random(in: 1...6, using: &random)).map { place(id + "/\($0)", depth + 1) }
+            return Place(id: id, name: id, size: kids.reduce(0) { $0 + $1.size }, tone: .mid, children: kids)
+        }
+        let root = place("", 0), spots = WorldLayout.tree(root, aspect: aspect)
+        for focus in spots.indices where spots[focus].depth < 4 {
+            let laid = WorldLayout.grained(spots, focus: focus, count: 12_000)
+            var below = laid.spots.map(\.grains), held = [Int64](repeating: 0, count: spots.count)
+            for i in spots.indices.reversed() { if let up = spots[i].parent { below[up] += below[i]; held[up] += spots[i].place.size } }
+            let trail = root.trail(to: spots[focus].place.id) ?? []
+            expect(below[focus] >= 12_000)
+            expect(laid.scale == max(spots[focus].place.size / 12_000, 1) && trail.last?.size == spots[focus].place.size)
+            expect(spots.indices.allSatisfy { held[$0] == 0 || held[$0] == spots[$0].place.size })
+        }
+    }
+    // Gathering the small ones into "smaller" keeps the sum.
+    for _ in 0..<100 { let some = sizes(80).enumerated().map { Place(id: "\($0)", name: "\($0)", size: $1, tone: .mid) }; expect(Place.gather(some, in: "x", limit: 24, tone: .dim).reduce(0) { $0 + $1.size } == some.reduce(0) { $0 + $1.size }) }
+}
+
 @main struct Checks {
     static func main() async throws {
         try countsOnlyHiddenContent()
@@ -571,7 +639,9 @@ func oneAtATimeIsCareful() {
         sharesNeverCountTwice()
         grainsAddUpAndFit()
         oneAtATimeIsCareful()
-        print(failures == 0 ? "All 34 checks passed" : "\(failures) expectations failed")
+        meshIsCareful()
+        worldAddsUpAtEveryLevel()
+        print(failures == 0 ? "All 36 checks passed" : "\(failures) expectations failed")
         exit(failures == 0 ? 0 : 1)
     }
 }

@@ -1,4 +1,5 @@
 import AppKit
+import Metal
 import SiftCore
 import SiftField
 import SwiftUI
@@ -8,7 +9,8 @@ import SwiftUI
     unowned let model: Model
     weak var view: WorldView?
     /// The disk is only drawn where the Mac can do it, and only if you want it.
-    static let canDraw = WorldView.kit != nil
+    static private(set) var canDraw = MTLCreateSystemDefaultDevice() != nil
+    @Published private(set) var isReady = false
     @Published var isPlain = UserDefaults.standard.object(forKey: "plainView") as? Bool ?? NSWorkspace.shared.isVoiceOverEnabled {
         didSet { UserDefaults.standard.set(isPlain, forKey: "plainView") }
     }
@@ -23,7 +25,7 @@ import SwiftUI
     /// While someone zooms by hand, the view leads and the rest follows.
     private(set) var isSteering = false
 
-    @Published var mesh: Mesh?
+    @Published var mesh: Mesh? { didSet { if (oldValue == nil) != (mesh == nil) { model.objectWillChange.send() } } }
     @Published private(set) var items: [Mesh.Item] = []
     @Published private(set) var isReadingDates = false
     private var hasDates = false
@@ -33,9 +35,13 @@ import SwiftUI
     private var inside: [String: [Place]] = [:]
     private var measure: Task<Void, Never>?, ready: Task<Void, Never>?
     /// Grains in the place you're in. Fewer in Low Power Mode.
-    static var grains: Int { ProcessInfo.processInfo.isLowPowerModeEnabled ? 12_000 : 24_000 }
+    static var grains: Int { ProcessInfo.processInfo.isLowPowerModeEnabled ? 8_000 : 12_000 }
 
-    init(_ model: Model) { self.model = model }
+    init(_ model: Model) {
+        self.model = model
+        guard Self.canDraw else { return }
+        WorldView.prepare { [weak self] works in Self.canDraw = works; self?.isReady = works; if !works { self?.model.objectWillChange.send() } }
+    }
 
     // MARK: What there is
 
@@ -68,7 +74,7 @@ import SwiftUI
                 return Place(id: path, name: node.name, size: detail.hidden[path] ?? 0, tone: tone, path: path, opens: node.isDirectory)
             }, in: id, total: share.size, tone: tone, rest: nil)
         case .trash:
-            children = Place.gather(model.history.filter { !$0.trashed.isEmpty && FileManager.default.fileExists(atPath: $0.trashed) }.map { Place(id: "trash:" + $0.id.uuidString, name: ($0.original as NSString).lastPathComponent, size: $0.size, tone: tone, path: $0.trashed) }, in: id, total: share.size, tone: tone)
+            children = Place.gather(model.history.filter { !$0.trashed.isEmpty && FileManager.default.fileExists(atPath: $0.trashed) }.map { Place(id: "trash:" + $0.id.uuidString, name: ($0.original as NSString).lastPathComponent, size: $0.size, tone: tone, path: $0.trashed, origin: $0.original) }, in: id, total: share.size, tone: tone)
         case .other, .unsorted, .free: break
         }
         return Place(id: id, name: id, size: share.size, tone: tone, children: children, opens: share.kind == .other || !children.isEmpty)
@@ -117,6 +123,7 @@ import SwiftUI
         if focus != Self.disk { up(); return true }
         return false
     }
+    func zoom(_ factor: Double) { view?.step(factor) }
     private func index(of id: String) -> Int { scene.spots.firstIndex { $0.place.id == id } ?? 0 }
 
     /// The view tells the world where a hand has zoomed to.
@@ -233,7 +240,12 @@ import SwiftUI
         return latest
     }
 
+    /// Something was really removed, so the disk comes back into view and shows where it went.
+    func finish() { mesh = nil; picked = []; pointed = nil }
+
     var passing: [Mesh.Item] { mesh?.passing(items) ?? [] }
+    /// Exactly what the review will list.
+    var passingFiles: [RemovalItem] { mesh?.files(from: items) ?? [] }
     /// Dragged through the mesh, or back out of it.
     func dropped(_ place: Place, passes: Bool) {
         guard let item = items.first(where: { $0.id == place.id }) else { view?.settle(); return }
@@ -242,7 +254,7 @@ import SwiftUI
         } else { mesh?.keep(item) }
     }
     func review() {
-        let passing = passing, files = Mesh.files(passing)
+        let passing = passing, files = passingFiles
         guard !files.isEmpty, !model.isRemoving else { return }
         let hasApps = passing.contains { $0.kind == .apps }
         model.ask("Let \(passing.count == 1 ? passing[0].name : "\(passing.count) things") go?", note: "This is what your mesh lets through. Close any app whose files are listed here first." + (hasApps ? " An app's data can include documents or settings you made in it. Untick anything you want to keep." : ""), items: files)
@@ -270,7 +282,7 @@ import SwiftUI
             next = Picture(kind: .disk)
             let key = "\(root.hashValueForDrawing)/\(focus)/\(aspect)/\(Self.grains)"
             if key == sceneKey { next.spots = scene.spots; next.focus = scene.focus } else {
-                let spots = WorldLayout.tree(root, aspect: aspect)
+                let spots = WorldLayout.tree(root, aspect: aspect, open: Set(trail.map(\.id)).union(trail.flatMap { $0.children.filter { ShareKind(rawValue: $0.id) != nil }.map(\.id) }))
                 next.focus = spots.firstIndex { $0.place.id == focus } ?? 0
                 let laid = WorldLayout.grained(spots, focus: next.focus, count: Self.grains)
                 next.spots = laid.spots; scaleOfGrain = laid.scale
@@ -305,7 +317,6 @@ extension Model {
     /// Goes home and hangs the mesh there.
     func setMesh() {
         guard clean != nil else { open(.overview); return }
-        if !world.isOn { guard World.canDraw else { open(.cleanup); return }; world.isPlain = false }
         open(.overview); world.openMesh(); objectWillChange.send()
     }
 
@@ -323,6 +334,7 @@ extension Model {
         case .duplicates: !(duplicates ?? []).isEmpty
         case .history: !history.isEmpty
         case .monitor: true
+        case .brew: brew.report != nil
         default: false
         }
     }
@@ -355,6 +367,13 @@ extension Model {
         case .monitor:
             let now = monitor.now?.processes.sorted { $0.memory > $1.memory } ?? []
             top = Place.gather(now.prefix(60).map { Place(id: "process:\($0.pid)", name: $0.name, size: $0.memory, tone: $0.cpu > 25 ? .pale : .mid) }, in: "memory", limit: 24, tone: .dim)
+        case .brew:
+            func inside(_ items: [BrewPackage], _ name: String) -> Place? {
+                let all = Place.gather(items.filter { matches($0.title) || matches($0.name) }.map { Place(id: "brew:" + $0.id, name: $0.title, size: $0.size, tone: $0.newVersion != nil ? .pale : .mid) }, in: name, limit: 24, tone: .dim)
+                return all.isEmpty ? nil : Place(id: name, name: name, size: all.reduce(0) { $0 + $1.size }, tone: .mid, children: all)
+            }
+            let all = brew.report?.packages ?? []
+            top = [inside(all.filter(\.isApp), "Apps"), inside(all.filter { !$0.isApp && $0.onRequest }, "Your tools"), inside(all.filter { !$0.isApp && !$0.onRequest }, "Needed by others")].compactMap { $0 }
         case .history:
             scene.kind = .layers
             let days = historyDays.prefix(60).map { day, records in
@@ -370,7 +389,7 @@ extension Model {
         guard !top.isEmpty else { return scene }
         let root = Place(id: page == .explorer ? folder : "page:" + page.rawValue, name: page.rawValue, size: top.reduce(0) { $0 + $1.size }, tone: .dim, children: top)
         scene.spots = WorldLayout.evenly(WorldLayout.tree(root, aspect: aspect), count: count).spots
-        if page == .apps { scene.lit = Set(selected.map { "app:" + $0 }) } else if page != .cleanup, page != .duplicates { scene.lit = selected.intersection(scene.spots.map(\.place.id)) }
+        if page == .apps || page == .brew { scene.lit = Set(selected.map { (page == .apps ? "app:" : "brew:") + $0 }) } else if page != .cleanup, page != .duplicates { scene.lit = selected.intersection(scene.spots.map(\.place.id)) }
         if scene.lit.isEmpty, let pointed = world.pointed { scene.lit = [pointed.id] }
         return scene
     }
@@ -392,6 +411,7 @@ extension Model {
             if canClean(item) { if chosen.contains(item.id) { chosen.remove(item.id) } else { chosen.insert(item.id) } }
             openGroups.insert(item.category.group.rawValue)
         case .apps: if let path = place.path { selected = [path]; spot = path }
+        case .brew: if place.id.hasPrefix("brew:") { selected = [String(place.id.dropFirst(5))] }
         case .explorer: if place.opens { browse(place.id) } else if place.path != nil { selected = [place.id]; spot = place.id }
         case .history: if UUID(uuidString: place.id) != nil { selected = [place.id]; spot = place.id }
         case .leftovers, .hidden: if place.path != nil { selected = [place.id]; spot = place.id }

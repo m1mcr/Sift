@@ -157,7 +157,7 @@ struct SelectionBar<Extra: View>: View {
             extra
             Spacer()
             if isBusy { ProgressView().controlSize(.small) }
-            Button("Review and Remove…", action: action).buttonStyle(.main).disabled(count == 0 || isBusy)
+            Button("Review and Remove…", action: action).buttonStyle(.main).fixedSize().disabled(count == 0 || isBusy)
         }
         .strip()
     }
@@ -349,7 +349,7 @@ struct DuplicatesPage: View {
                 SelectionBar(count: model.duplicateChosen.count, size: sizes, isBusy: model.isRemoving) {
                     model.reviewChoices()
                 } extra: {
-                    Button("Select extra copies") { model.duplicateChosen = Set(groups.flatMap(\.extras)) }
+                    Button("Select Extras") { model.duplicateChosen = Set(groups.flatMap(\.extras)) }
                     Button("Clear") { model.duplicateChosen = [] }.disabled(model.duplicateChosen.isEmpty)
                 }
             }

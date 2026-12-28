@@ -12,7 +12,10 @@ public struct Place: Identifiable, Equatable, Sendable {
     public let path: String?
     /// Can be looked into, though what's inside may not be measured yet.
     public let opens: Bool
-    public init(id: String, name: String, size: Int64, tone: Tone, children: [Place] = [], path: String? = nil, opens: Bool = false) {
+    /// Where it was before Sift moved it to the Trash.
+    public let origin: String?
+    public init(id: String, name: String, size: Int64, tone: Tone, children: [Place] = [], path: String? = nil, opens: Bool = false, origin: String? = nil) {
+        self.origin = origin
         self.id = id; self.name = name; self.size = size; self.tone = tone; self.children = children; self.path = path; self.opens = opens
     }
 
@@ -103,7 +106,8 @@ public enum WorldLayout {
     public static let inner = (reach: 0.80, lift: 0.13)
 
     /// The whole tree as circles inside circles. Nothing moves when something deeper is filled in, so zooming never jumps.
-    public static func tree(_ root: Place, aspect: Double) -> [Spot] {
+    /// With `open`, only those places show what they hold. The rest are single piles until you go in.
+    public static func tree(_ root: Place, aspect: Double, open: Set<String>? = nil) -> [Spot] {
         var spots = [Spot(place: root, x: 0, y: 0, radius: max(aspect, 1) * 1.5, box: (aspect * 2, 2), parent: nil, depth: 0)]
         func add(_ children: [Place], around x: Double, _ y: Double, _ radius: Double, parent: Int, depth: Int, aspect: Double?) {
             for (child, at) in zip(children, pack(children.map(\.size), aspect: aspect)) where at.r > 0 {
@@ -111,6 +115,7 @@ public enum WorldLayout {
                 spots.append(Spot(place: child, x: x + at.x * radius, y: y + at.y * radius, radius: at.r * radius, parent: parent, depth: depth))
                 // What's inside sits a little high, which leaves room for the place's own name below it.
                 let r = spots[index].radius
+                if open?.contains(child.id) == false { continue }
                 add(child.children, around: spots[index].x, spots[index].y - r * inner.lift, r * inner.reach, parent: index, depth: depth + 1, aspect: nil)
             }
         }
