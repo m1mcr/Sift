@@ -1,10 +1,10 @@
 #!/bin/zsh
-# Measures speed and power use: ./scripts/measure.sh [idle seconds]
+# Measures speed and power use: ./scripts/measure.sh [idle seconds] [rounds]
 # Builds a test copy under its own name, signed ad hoc, with made-up data and an empty home folder. Nothing real is read or changed.
 # Keep its window in view, and leave the Mac alone while it runs.
 set -euo pipefail
 cd "${0:A:h}/.."
-idle=${1:-60}
+idle=${1:-60} rounds=${2:-3}
 work=$(mktemp -d); home="$work/sift-measure-home"; result="$work/result.txt"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$home/Library" "$work/src"
@@ -29,6 +29,6 @@ cat > "$app/Contents/Info.plist" <<'P'
 </dict></plist>
 P
 codesign --force --sign - "$app" 2> /dev/null
-open -n --env CFFIXED_USER_HOME="$home" --env MEASURE_OUT="$result" "$app" --args "$idle"
+open -n --env CFFIXED_USER_HOME="$home" --env MEASURE_OUT="$result" --env MEASURE_ROUNDS="$rounds" "$app" --args "$idle"
 for _ in $(seq $((240 + idle))); do [ -f "$result" ] && break; sleep 1; done
 if [ -f "$result" ]; then cat "$result"; else cat "$result.part" 2>/dev/null; echo "The test copy ended early."; exit 1; fi

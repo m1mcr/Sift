@@ -50,6 +50,7 @@ import SwiftUI
         guard let stage = model.world.view?.stage else { note("This Mac can't draw the grains."); return }
         let tape = Tape(), world = model.world
         stage.measure { tape.add($0) }
+        if ProcessInfo.processInfo.isLowPowerModeEnabled { note("Low Power Mode is on, so Sift draws at half speed.") }
         let start = use(), began = Date()
         var frames = 0, late = 0, slowest = 0.0
         func sum(_ name: String) async {
@@ -60,7 +61,7 @@ import SwiftUI
             frames += shown.count; late += over; slowest = max(slowest, worst)
             note(String(format: "%@: %d frames, %.1f a second, longest %.1f ms, %d over 33 ms", name, shown.count, 1000 * Double(gaps.count) / gaps.reduce(0, +), worst, over))
         }
-        for round in 1...3 {
+        for round in 1...max(1, Int(ProcessInfo.processInfo.environment["MEASURE_ROUNDS"] ?? "") ?? 3) {
             note("Round \(round)")
             world.home(); await wait(2); _ = tape.take()
             for _ in 0..<2 { world.openDisk(); await wait(1.4); world.home(); await wait(1.4) }; await sum("opening the disk")
@@ -76,8 +77,12 @@ import SwiftUI
         note(String(format: "Moving: %d frames, %d over 33 ms, longest %.1f ms. %.0f s took %.1f s of processor time and %.1f J. Memory %d MB.", frames, late, slowest, moving, end.cpu - start.cpu, end.energy - start.energy, end.memory))
         world.home(); await wait(10)
         let idle = Double(CommandLine.arguments.last ?? "") ?? 60, before = use(), drawn = stage.frames, from = Date()
-        await wait(idle)
+        // Someone using the Mac makes the window answer the pointer, so that is counted too.
+        var looks = 0, seen = 0, touches = 0
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .any) { touches += 1; return $0 }
+        defer { monitor.map(NSEvent.removeMonitor) }
+        while Date().timeIntervalSince(from) < idle { await wait(5); looks += 1; if window.occlusionState.contains(.visible) { seen += 1 } }
         let after = use(), rested = Date().timeIntervalSince(from)
-        note(String(format: "Still: %.0f s, %.3f%% of a core, %d frames, %.3f J. Memory %d MB.", rested, (after.cpu - before.cpu) / rested * 100, stage.frames - drawn, after.energy - before.energy, after.memory))
+        note(String(format: "Still: %.0f s, %.3f%% of a core, %d frames, %.3f J. Memory %d MB. In view %d of %d times, in front: %@, events: %d.", rested, (after.cpu - before.cpu) / rested * 100, stage.frames - drawn, after.energy - before.energy, after.memory, seen, looks, NSApp.isActive ? "yes" : "no", touches))
     }
 }
