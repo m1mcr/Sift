@@ -75,7 +75,7 @@ struct WorldHome: View {
             Text("\(bytes(model.diskFree)) free. One grain is about \(bytes(world.grain))").monospacedDigit().foregroundStyle(Theme.soft).lineLimit(1).minimumScaleFactor(0.8)
             Spacer(minLength: 12)
             if model.found != nil { Button("Choose What Goes") { world.openMesh() }.buttonStyle(.quiet) }
-            Button("Show as Rows") { world.closeMap() }.buttonStyle(.quiet).help("Back to the rows (↑ or Esc)")
+            Button("Rows") { world.closeMap() }.buttonStyle(.quiet).help("Back to the rows (↑ or Esc)")
         }
     }
 
@@ -165,7 +165,7 @@ private struct ZoomButtons: View {
             Button { world.zoom(1.8) } label: { Image(systemName: "plus").frame(width: 14, height: 14) }.help("Zoom in (⌘+)").accessibilityLabel("Zoom in").keyboardShortcut("+")
             Button { world.zoom(1 / 1.8) } label: { Image(systemName: "minus").frame(width: 14, height: 14) }.help("Zoom out (⌘−)").accessibilityLabel("Zoom out").keyboardShortcut("-")
         }
-        .buttonStyle(.quiet)
+        .buttonStyle(.quiet).background(Theme.ink.opacity(0.88), in: RoundedRectangle(cornerRadius: 9))
     }
 }
 

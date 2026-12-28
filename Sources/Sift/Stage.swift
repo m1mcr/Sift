@@ -254,6 +254,12 @@ final class Stage: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
         let fit = Double(area.height) / 2, mid = (x: Double(area.midX), y: Double(area.midY))
         guard picture.kind == .disk || picture.kind == .list, index > 0, index < spots.count else { return View(x: 0, y: 0, zoom: max(fit, 1), midX: mid.x, midY: mid.y) }
         let spot = spots[index], limit = Double(min(area.width, area.height)) / 2 / max(spot.radius, 1e-12)
+        // What a place holds rarely fills its circle, so the view closes in on the things themselves.
+        let kids = spots.filter { $0.parent == index }
+        if spot.box == nil, let left = kids.map({ $0.x - $0.radius }).min(), let right = kids.map({ $0.x + $0.radius }).max(), let top = kids.map({ $0.y - $0.radius }).min(), let low = kids.map({ $0.y + $0.radius }).max(), right > left, low > top {
+            let close = min(Double(area.width) * 0.94 / (right - left), Double(area.height) * 0.97 / (low - top), limit * 2.4)
+            return View(x: (left + right) / 2, y: (top + low) / 2, zoom: max(close, limit * 0.97), midX: mid.x, midY: mid.y)
+        }
         return spot.grains > 0 ? View(x: spot.x, y: spot.y, zoom: limit * 0.97, midX: mid.x, midY: mid.y)
             : View(x: spot.x, y: spot.y - spot.radius * WorldLayout.inner.lift, zoom: limit / WorldLayout.inner.reach * 0.98, midX: mid.x, midY: mid.y)
     }
@@ -484,6 +490,8 @@ final class Stage: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
             guard wide > 27, tall > (spot.box == nil ? 27 : 13), Double(at.x) + wide > 0, Double(at.x) - wide < Double(bounds.width), at.y > -20, at.y < bounds.height + 20 else { continue }
             if picture.kind == .disk, picture.focus > 0, let leaf = leafOf[index], leaves[leaf].light < 0.3 { continue }
             let isGroup = spot.grains == 0
+            // A name wider than its group would lie across the ones beside it.
+            if isGroup, picture.kind == .disk, r < (area.width < 420 ? 48 : 34) { continue }
             let big = isGroup ? 15.0 : picture.kind == .disk && spot.depth == 1 ? min(max((r * 0.17).rounded(), 12), 26) : min(max((r * 0.14).rounded(), 11), 18)
             found.append(Letters.Word(id: spot.place.id, name: spot.place.name, size: spot.place.size, isGo: spot.place.tone == .go || spot.place.tone == .gone, big: big, room: isGroup ? max(r * 1.5, 84) : wide * 2 - 10,
                                       x: Double(at.x) + Double(shift.x), y: Double(at.y) + Double(shift.y) + (isGroup ? r * 0.79 : 0), isShort: spot.box != nil && tall < 24))

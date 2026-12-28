@@ -32,7 +32,7 @@ struct SafetyBadge: View {
         Label(advice.rawValue, systemImage: symbol).font(.callout).foregroundStyle(color).labelStyle(.titleAndIcon).fixedSize()
             .help(advice.meaning)
     }
-    private var symbol: String {
+    var symbol: String {
         switch advice {
         case .rebuildable: "checkmark.circle.fill"
         case .app: "app.fill"
@@ -41,7 +41,7 @@ struct SafetyBadge: View {
         case .system: "lock.shield.fill"
         }
     }
-    private var color: Color {
+    var color: Color {
         switch advice {
         case .rebuildable: .green
         case .app: .secondary
@@ -200,7 +200,7 @@ struct PickRow: View {
         HStack(spacing: 12) {
             if let app = pick.app { Image(nsImage: NSWorkspace.shared.icon(forFile: app.path)).resizable().frame(width: 24, height: 24).accessibilityHidden(true) }
             if pick.isWarning { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityLabel("Broken") }
-            Text(pick.name).lineLimit(1).truncationMode(.middle)
+            Text(pick.name).lineLimit(pick.place == nil ? 2 : 1).truncationMode(.middle)
             if let place = pick.place { Text(place).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
             if let lock { Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary).help("Sift won't remove this. \(lock).").accessibilityLabel("Locked. \(lock)") }
             Spacer(minLength: 12)

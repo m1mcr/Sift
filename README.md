@@ -18,7 +18,7 @@ macOS may ask you to turn on Full Disk Access again after a rebuild.
 
 Sift opens on what it found last time, with its date, and then looks again quietly. Saved results are only for looking at: every review waits for a new scan of the real files. They stay on this Mac, in `~/Library/Application Support/Sift`, readable only by your account. History > Saved Results clears them or stops them being kept.
 
-The same grains draw everything. On Home they spell how much could go, with the whole disk as a strip below. One step in, they are the disk itself. Click, scroll or pinch to travel into a group, a folder and a single file. The scale of one grain is stated. Shift-drag gathers things into your hand.
+Home asks three things: what can go, what grew, and whether you need more space. Below them your disk is a list of rows drawn in grains, each bar to the same scale. Open a row to go in, or press Map (or pinch) and the same grains become a landscape you can scroll and pinch through. The arrow keys work in both. The scale of one grain is stated. Shift-drag on the map gathers things into your hand.
 
 Choose What Goes (Command-E) is a sieve you set by size, age, label and kind. What falls through is only a proposal, and nothing moves until the usual review is confirmed. macOS and locked items never pass, an unknown age is held, and anything you keep by hand stays even when an app that passes would have taken it along.
 
@@ -27,6 +27,15 @@ Command-L switches to the plain view: the same features as lists. It is the defa
 Everything else is in three places: Clear, Look and Tune. History is behind the clock button.
 
 Clean Up, Leftovers and Duplicates can also be gone through one at a time (Command-D). Keep and Let go only record a choice. Nothing moves until the usual review is confirmed.
+
+## New in 9.0
+
+- **What Grew** compares any two days Sift has saved, by app and kind. It only compares like with like, and says when a day is missing.
+- **Free up an amount**: pull the level or type a figure. Things that rebuild themselves go in first, then old installers, and app data only if you allow it. Your own files, locked and macOS items are never added. It says when the amount can't be reached safely.
+- **System Data** explains what macOS counts there, what can be cleared and what macOS looks after. Old "Install macOS" apps can be removed only if they are signed by Apple, not running and not waiting to update.
+- **Low space warning** is off until you turn it on. macOS starts Sift for a moment every three hours to check, and nothing stays running.
+- **iCloud Copies** removes only the copy on this Mac of files already in iCloud. Opening one again needs the internet.
+- **Similar Photos** compares pictures in a folder you pick, on this Mac. It doesn't open Photos libraries, ticks nothing for you, and always keeps at least one of each group.
 
 "Is This Safe?" (Command-J) puts a question about what you chose to Claude, Gemini, ChatGPT or a web search, in your own browser. You see the exact text first and can change it. Sift sends nothing itself, leaves out your account name, never includes what is inside a file, and leaves out the names of your own files unless you add them. Gemini can't be opened with a question filled in, so there you paste it.
 
@@ -40,10 +49,12 @@ Clean Up, Leftovers and Duplicates can also be gone through one at a time (Comma
 - `World.swift` and `WorldHome.swift`: moving through the disk, picking things up, and the sieve
 - `Fresh.swift`: opening to the last results, looking again, and what changed
 - `Ask.swift`: the sheet that shows the question
-- `Field.swift`: the grains of the plain view. The drop into the Trash is only shown for files that really moved.
+- `Home.swift` and `Rows.swift`: the three questions, and the rows made of grains
+- `Slots.swift`: where on a page the grains go. `Landing.swift`: the drop into the Trash, only shown for files that really moved.
+- `Grew.swift`, `SystemDataPage.swift`, `SpaceWatch.swift`, `CloudPage.swift` and `SimilarPage.swift`: the features above. Their rules are in `SiftCore` and `SiftField`.
 - `Deck.swift`: one at a time
 - `Grains.swift`: ticks, switches, shares and the Live Monitor charts
-- `Shell.swift`: the window, Home, the lists of pages and each page's heading
+- `Shell.swift`: the window, the lists of pages and each page's heading
 - `FindBox.swift`: the search box (Command-K). It opens pages, settings and jobs, and never runs them.
 - `Views.swift`: the shared list. Selecting rows brings up one bar with the total, any warnings and the actions.
 - `Theme.swift`: colours, type and buttons

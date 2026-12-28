@@ -90,11 +90,11 @@ final class Letters {
         func wide(_ text: String) -> Double { CTLineGetTypographicBounds(CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font])), nil, nil, nil) }
         let clean = String(word.name.prefix(120)).replacingOccurrences(of: "\n", with: " ")
         if wide(clean) <= word.room { return line(clean, word.big, .semibold, pixels, &budget) }
-        for smaller in [word.big - 1.5, word.big - 3] where smaller >= 9.5 && wide(clean) * smaller / word.big <= word.room { return line(clean, smaller, .semibold, pixels, &budget) }
+        for smaller in [word.big - 1.5, word.big - 3, 10, 9.5] where smaller < word.big && smaller >= 9.5 && wide(clean) * smaller / word.big <= word.room { return line(clean, smaller, .semibold, pixels, &budget) }
         let letters = Array(clean)
         var low = 0, high = letters.count
         while low < high { let mid = (low + high + 1) / 2; if wide(String(letters[0..<mid]) + "…") <= word.room { low = mid } else { high = mid - 1 } }
-        guard low >= 6 else { return nil }
+        guard low >= 10 else { return nil }
         return line(String(letters[0..<low]).trimmingCharacters(in: .whitespaces) + "…", word.big, .semibold, pixels, &budget)
     }
 

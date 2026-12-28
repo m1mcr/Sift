@@ -158,9 +158,8 @@ struct DeckView: View {
             Text(deck.going.isEmpty ? "You kept all \(deck.cards.count)." : "\(deck.going.count) of \(deck.cards.count). Nothing has been removed yet. You confirm the full list first.").font(.title3).foregroundStyle(Theme.soft)
             HStack(spacing: 12) {
                 if !deck.going.isEmpty { Button("Review and Remove…") { model.reviewChoices() }.buttonStyle(ChoiceStyle(goes: true)).lineLimit(1).fixedSize().disabled(model.isRemoving) }
-                Button("Undo") { model.decide { $0.undo() } }.buttonStyle(.quiet).disabled(!deck.canUndo).keyboardShortcut("z")
-                Button("Start Again") { model.decide { $0.restart() } }.buttonStyle(.quiet)
-                Button("Full List") { model.deck = nil }.buttonStyle(.quiet)
+                Button("Undo") { model.decide { $0.undo() } }.buttonStyle(.quiet).fixedSize().disabled(!deck.canUndo).keyboardShortcut("z")
+                Button("Start Again") { model.decide { $0.restart() } }.buttonStyle(.quiet).fixedSize()
             }
             .padding(.top, 18)
         }

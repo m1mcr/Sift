@@ -76,7 +76,7 @@ private struct Questions: View {
     }
 
     @ViewBuilder private var need: some View {
-        part("How much space do you need?", bytes(model.diskFree), .white, "Free now. Sift finds the safest way to add to it.") {
+        part("Need more space?", bytes(model.diskFree), .white, "Free now. Sift finds the safest way to add to it.") {
             ForEach([5, 20, 50] as [Int64], id: \.self) { amount in
                 Button("\(amount) GB") { model.needSpace(amount * 1_000_000_000) }.buttonStyle(.quiet).fixedSize().accessibilityLabel("Free up \(amount) GB")
             }
@@ -129,6 +129,7 @@ struct RowsView: View {
                                 HStack(spacing: 7) {
                                     if isPicked { Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.citron) } else if pick?.lock() != nil { Image(systemName: "lock.fill").font(.caption).foregroundStyle(Theme.soft) }
                                     Text(place.name).fontWeight(isOn || isPicked ? .semibold : .regular).lineLimit(tall > 40 ? 2 : 1).truncationMode(.middle)
+                                    if !world.here.id.isEmpty, let advice = pick?.advice { Image(systemName: SafetyBadge(advice: advice).symbol).font(.caption).foregroundStyle(SafetyBadge(advice: advice).color).help(advice.rawValue).accessibilityHidden(true) }
                                 }
                                 .frame(width: name, alignment: .leading)
                                 GeometryReader { bar in
