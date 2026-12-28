@@ -74,12 +74,33 @@ struct QuietButtonStyle: ButtonStyle {
         }
     }
 }
+/// The same button where the background follows light and dark.
+struct BarButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
+    private struct Face: View {
+        let configuration: Configuration
+        @Environment(\.isEnabled) private var isEnabled
+        var body: some View {
+            configuration.label.foregroundStyle(isEnabled ? .primary : .tertiary).lineLimit(1).padding(.horizontal, 10).padding(.vertical, 6)
+                .background(Color.primary.opacity(configuration.isPressed ? 0.16 : 0.07), in: RoundedRectangle(cornerRadius: 7)).contentShape(Rectangle())
+        }
+    }
+}
 extension ButtonStyle where Self == QuietButtonStyle { static var quiet: QuietButtonStyle { QuietButtonStyle() } }
+
+/// How much further in a page's contents start, so they line up with its title.
+private struct EdgeKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+extension EnvironmentValues { var edge: CGFloat { get { self[EdgeKey.self] } set { self[EdgeKey.self] = newValue } } }
+private struct Inset: ViewModifier {
+    let least: CGFloat
+    @Environment(\.edge) private var edge
+    func body(content: Content) -> some View { content.padding(.leading, least + edge).padding(.trailing, least) }
+}
 
 extension View {
     /// The controls above a list, or the bar under one.
     func strip(top: Bool = false) -> some View {
-        padding(.horizontal, 24).padding(.top, top ? 0 : 12).padding(.bottom, top ? 10 : 12)
+        buttonStyle(BarButtonStyle()).modifier(Inset(least: 24)).padding(.top, top ? 0 : 12).padding(.bottom, top ? 10 : 12)
             .background(top ? Color.clear : Theme.raised)
             .overlay(alignment: .top) { if !top { Theme.line.frame(height: 1) } }
     }
@@ -92,7 +113,7 @@ extension View {
 
 extension View {
     /// Section titles scroll with their list, and rows draw their own highlight, so no system grey or blue shows.
-    func quietList() -> some View { background(ListFixer()).scrollContentBackground(.hidden).environment(\.defaultMinListRowHeight, 34).padding(.horizontal, 8) }
+    func quietList() -> some View { background(ListFixer()).scrollContentBackground(.hidden).environment(\.defaultMinListRowHeight, 34).modifier(Inset(least: 8)) }
 }
 private struct ListFixer: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { Finder() }

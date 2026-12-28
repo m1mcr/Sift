@@ -14,8 +14,10 @@ struct MaintenancePage: View {
                         Section {
                             ForEach(jobs) { job in
                                 HStack(spacing: 10) {
-                                    Text(job.title)
-                                    if job.needsPassword { KeyMark() }
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        HStack(spacing: 10) { Text(job.title); if job.needsPassword { KeyMark() } }
+                                        Text(job.detail).font(.callout).foregroundStyle(.secondary).lineLimit(1).help(job.detail)
+                                    }
                                     Spacer()
                                     if model.runningTask == job { ProgressView().controlSize(.small) }
                                 }

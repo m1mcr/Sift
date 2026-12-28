@@ -154,14 +154,19 @@ struct SelectionBar<Extra: View>: View {
     let action: () -> Void
     @ViewBuilder var extra: Extra
     var body: some View {
-        HStack(spacing: 10) {
-            Text(count == 0 ? "Nothing selected" : "\(count) selected, \(bytes(size))").fontWeight(count == 0 ? .regular : .semibold).monospacedDigit().foregroundStyle(count == 0 ? .secondary : .primary)
-            extra
-            Spacer()
-            if isBusy { ProgressView().controlSize(.small) }
-            Button("Review and Remove…", action: action).buttonStyle(.main).fixedSize().disabled(count == 0 || isBusy)
+        // In a narrow window the smaller buttons get a line of their own.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { chosen; extra; Spacer(); go }
+            VStack(alignment: .leading, spacing: 8) { HStack(spacing: 10) { extra }; HStack(spacing: 10) { chosen; Spacer(); go } }
         }
         .strip()
+    }
+    private var chosen: some View {
+        Text(count == 0 ? "Nothing selected" : "\(count) selected, \(bytes(size))").fontWeight(count == 0 ? .regular : .semibold).monospacedDigit().foregroundStyle(count == 0 ? .secondary : .primary).lineLimit(1).fixedSize()
+    }
+    @ViewBuilder private var go: some View {
+        if isBusy { ProgressView().controlSize(.small) }
+        Button("Review and Remove…", action: action).buttonStyle(.main).fixedSize().disabled(count == 0 || isBusy)
     }
 }
 
@@ -215,7 +220,7 @@ struct CleanupPage: View {
             }
             .padding(.vertical, 8).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).accessibilityHint(isOpen ? "Closes this group" : "Opens this group")
+        .buttonStyle(.plain).linked(model.world, group.rawValue, group.rawValue, all.reduce(0) { $0 + $1.size }).accessibilityHint(isOpen ? "Closes this group" : "Opens this group")
     }
 
     private func openButton(_ item: CleanItem, _ path: String) -> some View {
@@ -249,7 +254,7 @@ struct CleanupPage: View {
                 Text(bytes(item.size)).monospacedDigit().padding(.trailing, 28)
             }
         }
-        .toggleStyle(GrainTick(goes: true)).disabled(!model.canClean(item))
+        .toggleStyle(GrainTick(goes: true)).disabled(!model.canClean(item)).linked(model.world, "clean:" + item.id, item.title, item.size)
         .overlay(alignment: .trailing) { if let path = item.parts.first?.path { openButton(item, path) } }
         .contextMenu { if let path = item.parts.first?.path { Button("Is This Safe to Delete?…") { if let pick = model.pick(item) { model.askAbout([pick]) } }; Button("Show in Finder") { Model.reveal(path) } } }
         .plainRow()
@@ -353,7 +358,7 @@ struct DuplicatesPage: View {
                 SelectionBar(count: model.duplicateChosen.count, size: sizes, isBusy: model.isRemoving) {
                     model.reviewChoices()
                 } extra: {
-                    Button("Select Extras") { model.duplicateChosen = Set(groups.flatMap(\.extras)) }
+                    Button("Select Extras") { model.duplicateChosen = Set(groups.flatMap(\.extras)) }.fixedSize()
                     Button("Clear") { model.duplicateChosen = [] }.disabled(model.duplicateChosen.isEmpty)
                     if !model.duplicateChosen.isEmpty { AskButton { model.askAboutChoice() }.fixedSize() }
                 }

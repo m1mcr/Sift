@@ -91,12 +91,12 @@ struct DeckView: View {
 
     var body: some View {
         GeometryReader { space in
-            let isSmall = space.size.height < 400
+            let isSmall = space.size.height < 400, large = min(max(space.size.height * 0.098, 34), 92)
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 24) {
-                    VStack(alignment: .leading, spacing: 0) { if let card = deck.current { face(card, isSmall) } else { end } }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    VStack(alignment: .leading, spacing: 0) { if let card = deck.current { face(card, isSmall, large) } else { end(large) } }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     // Throw it right to let it go, left to keep it.
-                    if model.world.isOn { Color.clear.grainSlot(.world).frame(width: min(space.size.width * 0.36, 380)).padding(.bottom, 8) }
+                    if model.world.isOn { Color.clear.grainSlot(.world).frame(width: min(space.size.width * 0.4, 680)).padding(.bottom, 8) }
                 }
                 Spacer(minLength: 10)
                 HStack(spacing: 16) {
@@ -107,7 +107,7 @@ struct DeckView: View {
                 }
                 .foregroundStyle(Theme.soft)
             }
-            .padding(.horizontal, 40).padding(.top, isSmall ? 6 : 24).padding(.bottom, 22)
+            .padding(.horizontal, 32).padding(.top, isSmall ? 6 : 24).padding(.bottom, 22)
             .frame(width: space.size.width, height: space.size.height, alignment: .topLeading)
         }
         .foregroundStyle(.white).environment(\.colorScheme, .dark)
@@ -119,15 +119,15 @@ struct DeckView: View {
         .accessibilityElement(children: .contain).accessibilityLabel("One at a time")
     }
 
-    @ViewBuilder private func face(_ card: Deck.Card, _ isSmall: Bool) -> some View {
+    @ViewBuilder private func face(_ card: Deck.Card, _ isSmall: Bool, _ large: CGFloat) -> some View {
         let stay = deck.reasonToStay(card), isGoing = deck.going.contains(card.id)
         HStack(spacing: 14) {
             Text(card.kind).foregroundStyle(Theme.soft)
             if let advice = card.advice { SafetyBadge(advice: advice) }
         }
         .font(.title3)
-        Text(card.title).font(Theme.display(isSmall ? 34 : 52)).lineLimit(isSmall ? 1 : 2).minimumScaleFactor(0.45).truncationMode(.middle).padding(.top, 4).accessibilityAddTraits(.isHeader)
-        Text(bytes(card.size)).font(Theme.display(isSmall ? 24 : 34)).monospacedDigit().foregroundStyle(Theme.soft)
+        Text(card.title).font(Theme.display(large)).lineLimit(isSmall ? 1 : 2).minimumScaleFactor(0.45).truncationMode(.middle).padding(.top, 4).accessibilityAddTraits(.isHeader)
+        Text(bytes(card.size)).font(Theme.display(large * 0.66)).monospacedDigit().foregroundStyle(Theme.soft)
         VStack(alignment: .leading, spacing: 4) {
             Text(card.note).lineLimit(3)
             Text(tidy(card.place)).foregroundStyle(Theme.soft).lineLimit(1).truncationMode(.middle).help(card.place).textSelection(.enabled)
@@ -152,12 +152,12 @@ struct DeckView: View {
         HStack(spacing: 10) { if leads { Text(key).accessibilityHidden(true) }; Text(name); if !leads { Text(key).accessibilityHidden(true) } }.lineLimit(1).fixedSize()
     }
 
-    private var end: some View {
+    private func end(_ large: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(deck.going.isEmpty ? "Everything stays" : "\(bytes(deck.goingSize)) to let go").font(Theme.display(52)).lineLimit(1).minimumScaleFactor(0.5).accessibilityAddTraits(.isHeader)
+            Text(deck.going.isEmpty ? "Everything stays" : "\(bytes(deck.goingSize)) to let go").font(Theme.display(large)).lineLimit(1).minimumScaleFactor(0.5).accessibilityAddTraits(.isHeader)
             Text(deck.going.isEmpty ? "You kept all \(deck.cards.count)." : "\(deck.going.count) of \(deck.cards.count). Nothing has been removed yet. You confirm the full list first.").font(.title3).foregroundStyle(Theme.soft)
             HStack(spacing: 12) {
-                if !deck.going.isEmpty { Button("Review and Remove…") { model.reviewChoices() }.buttonStyle(ChoiceStyle(goes: true)).disabled(model.isRemoving) }
+                if !deck.going.isEmpty { Button("Review and Remove…") { model.reviewChoices() }.buttonStyle(ChoiceStyle(goes: true)).lineLimit(1).fixedSize().disabled(model.isRemoving) }
                 Button("Undo") { model.decide { $0.undo() } }.buttonStyle(.quiet).disabled(!deck.canUndo).keyboardShortcut("z")
                 Button("Start Again") { model.decide { $0.restart() } }.buttonStyle(.quiet)
                 Button("Full List") { model.deck = nil }.buttonStyle(.quiet)

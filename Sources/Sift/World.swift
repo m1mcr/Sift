@@ -316,6 +316,7 @@ import SwiftUI
             let next = model.pageRecipe(aspect: aspect); lastRecipe = next
             return next
         }
+        if let index = model.index, index.pages.indices.contains(model.cursor), let words = IndexPage.words(model, index.pages[model.cursor]) { return wordRecipe(words, aspect, count) }
         var next = Recipe(kind: .disk)
         let root = root, trail = trail, open = Set(trail.map(\.id)).union(trail.flatMap { $0.children.filter { ShareKind(rawValue: $0.id) != nil }.map(\.id) }), focus = model.index == nil ? focus : Self.disk
         if drawn?.root != root { drawn = (root, root.hashValueForDrawing) }
@@ -343,6 +344,15 @@ import SwiftUI
         next.lit = pointed.map { [$0.id, WorldLayout.part(of: $0.id)] } ?? []
         next.isSifting = model.isScanning && !model.isQuiet
         next.make = { Tableau(kind: .figure, key: words, spots: WorldLayout.answer(main, disk: groups, aspect: aspect, figure: Self.figure, strip: Self.band, count: count), words: [0: .init(text: words, grains: count * 3 / 5)]) }
+        return next
+    }
+
+    /// Pages that aren't about a part of the disk say their own figure instead.
+    private func wordRecipe(_ words: String, _ aspect: Double, _ count: Int) -> Recipe {
+        var next = Recipe(kind: .figure)
+        next.key = "words/\(words)/\(aspect)/\(count)"
+        let place = Place(id: "words", name: words, size: 0, tone: .mid)
+        next.make = { Tableau(kind: .figure, key: words, spots: [Spot(place: place, x: 0, y: -0.4, radius: aspect, box: (aspect * 2, 1.1), parent: nil, depth: 1, grains: count / 2)], words: [0: .init(text: words, grains: count / 2)]) }
         return next
     }
 

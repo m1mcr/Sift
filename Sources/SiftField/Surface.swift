@@ -39,6 +39,14 @@ extension WorldLayout {
         }
         let step = min(0.2, aspect * 1.7 / Double(max(next.count, 1)))
         for (i, place) in next.enumerated() { spots.append(Spot(place: place, x: (Double(i) - Double(next.count - 1) / 2) * step, y: -0.90, radius: min(0.028 + 0.045 * (Double(max(place.size, 0)) / most).squareRoot(), step * 0.46), parent: nil, depth: 1, grains: 60)) }
+        if current == nil {
+            // Decided: the two piles are all there is to see, so they fill the room. What goes is on top.
+            for (y, r, places) in [(-0.38, min(0.58, aspect * 0.92), going), (0.62, min(0.34, aspect * 0.6), kept)] where !places.isEmpty {
+                let share = max(count / 2 / places.count, 4)
+                for (place, at) in zip(places, pack(places.map { max($0.size, 1) })) { spots.append(Spot(place: place, x: at.x * r, y: y + at.y * r, radius: at.r * r, parent: nil, depth: 1, grains: share)) }
+            }
+            return spots
+        }
         for (side, places) in [(-1.0, kept), (1.0, going)] where !places.isEmpty {
             let r = min(0.26, aspect * 0.4), x = side * (aspect - r - 0.02), share = max(count / 4 / places.count, 4)
             for (place, at) in zip(places, pack(places.map { max($0.size, 1) })) { spots.append(Spot(place: place, x: x + at.x * r, y: 0.70 + at.y * r, radius: at.r * r, parent: nil, depth: 1, grains: share)) }

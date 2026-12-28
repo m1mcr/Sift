@@ -237,7 +237,7 @@ struct IndexPage: View {
             let size = min(max((space.size.height - 40) / CGFloat(area.pages.count) * 0.52, 26), 50)
             ZStack(alignment: .topLeading) {
                 // Beside the names, never behind them.
-                if model.world.isOn { Color.clear.grainSlot(.world).padding(.leading, space.size.width * 0.63).padding(.trailing, 20).padding(.vertical, 24) }
+                if model.world.isOn { Color.clear.grainSlot(.world).padding(.leading, space.size.width * 0.66).padding(.trailing, 32).padding(.vertical, 24) }
                 else {
                     Color.clear.frame(width: space.size.height - 24, height: space.size.height - 24).grainSlot(.disc)
                         .offset(x: max(space.size.width * 0.58, space.size.width - space.size.height), y: 8)
@@ -273,6 +273,23 @@ struct IndexPage: View {
         .onAppear { isFocused = true }
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .contain).accessibilityLabel(area.rawValue)
+    }
+
+    /// What the grains spell for a page that has no part of the disk to show.
+    static func words(_ model: Model, _ page: Page) -> String? {
+        guard page.share == nil else { return nil }
+        return switch page {
+        case .maintenance: "\(MaintenanceTask.allCases.filter(\.isAvailable).count)"
+        case .settings: "\(model.tools.changed.isEmpty ? MacSettings.all.count : model.tools.changed.count)"
+        case .brew: model.brew.report.map { "\($0.packages.count)" } ?? "brew"
+        case .tools: "\(FileToolsPage.names.count)"
+        case .monitor: "Live"
+        case .info: "\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion).\(ProcessInfo.processInfo.operatingSystemVersion.minorVersion)"
+        case .duplicates: model.duplicates.map { bytes($0.reduce(0) { $0 + $1.size * Int64($1.paths.count - 1) }) }
+        case .languages: model.languages.map { bytes($0.filter { model.canClean($0) }.reduce(0) { $0 + $1.size }) }
+        case .background: model.bloat.map { "\($0.background.count)" }
+        default: nil
+        }
     }
 
     /// One figure for each page, from what Sift already knows. Nothing is measured just to fill this in.
@@ -344,9 +361,9 @@ struct PageFrame: View {
                 if model.world.isOn { Color.clear.frame(height: 2) } else if page.share != nil || page == .explorer { PageStrip(model: model, height: isTight ? 34 : 44).padding(.top, isTight ? 4 : 8) }
                 else { Color.clear.frame(height: 6).grainSlot(.line).padding(.top, 8) }
             }
-            .padding(.horizontal, 24).padding(.bottom, 14).environment(\.colorScheme, .dark)
+            .padding(.horizontal, 32).padding(.bottom, 14).environment(\.colorScheme, .dark)
             HStack(spacing: 0) {
-            if model.pageHasWorld { WorldPane(model: model, world: model.world, hover: model.world.hover).frame(minWidth: 224, idealWidth: 284, maxWidth: 284) }
+            if model.pageHasWorld { WorldPane(model: model, world: model.world, hover: model.world.hover).frame(minWidth: 236, idealWidth: 300, maxWidth: 300) }
             ScrollViewReader { reader in
                 content.frame(maxWidth: .infinity, maxHeight: .infinity)
                     .task(id: model.spot) {
@@ -355,7 +372,8 @@ struct PageFrame: View {
                         reader.scrollTo(spot, anchor: .center)
                     }
             }
-            .padding(.top, model.deck == nil ? 14 : 0)
+            // Without a picture beside it, a list starts where the title does.
+            .environment(\.edge, model.deck != nil || model.pageHasWorld ? 0 : 8).padding(.top, model.deck == nil ? 14 : 0)
             .background { if model.deck == nil { Theme.surface } }
             }
         }
@@ -445,6 +463,6 @@ private struct WorldPane: View {
             }
             .font(.callout).monospacedDigit().lineLimit(1).truncationMode(.middle)
         }
-        .padding(.horizontal, 14).padding(.bottom, 14).environment(\.colorScheme, .dark).accessibilityHidden(true)
+        .padding(.leading, 32).padding(.trailing, 14).padding(.bottom, 14).environment(\.colorScheme, .dark).accessibilityHidden(true)
     }
 }

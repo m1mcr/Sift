@@ -51,9 +51,9 @@ struct WorldHome: View {
                 .background { if world.focus != World.disk { LinearGradient(colors: [Theme.deep, Theme.deep.opacity(0.92), Theme.deep.opacity(0)], startPoint: .top, endPoint: .bottom).padding(.bottom, -26).allowsHitTesting(false) } }
                 HStack(spacing: 0) {
                     ZStack(alignment: .top) {
-                        Color.clear.grainSlot(.world).padding(.horizontal, 24).padding(.vertical, 8)
+                        Color.clear.grainSlot(.world).padding(.horizontal, 32).padding(.vertical, 8)
                         if world.mesh == nil, model.found != nil { ZoomButtons(world: world).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(.trailing, 28).padding(.bottom, 10) }
-                        if world.mesh != nil { MeshLine().padding(.horizontal, 24).padding(.vertical, 8).allowsHitTesting(false) }
+                        if world.mesh != nil { MeshLine().padding(.horizontal, 32).padding(.vertical, 8).allowsHitTesting(false) }
                     }
                     if world.mesh != nil { MeshPanel(world: world).frame(width: 268) }
                 }
@@ -100,7 +100,7 @@ struct WorldHome: View {
             Spacer(minLength: 8)
             Button("Done") { world.mesh = nil }.buttonStyle(.quiet).help("Back to your disk (Esc)")
         }
-        Text("Set the sieve, and see what falls through. Drag anything across the line to decide it yourself. Nothing moves until you confirm the review.").foregroundStyle(Theme.soft).lineLimit(2)
+        Text("Out of \(bytes(world.items.reduce(0) { $0 + $1.size })) on the sieve, apps included. Drag anything across the line to decide it yourself. Nothing moves until you confirm the review.").monospacedDigit().foregroundStyle(Theme.soft).lineLimit(2)
     }
 }
 
@@ -119,6 +119,7 @@ private struct AnswerView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(HomeText.statement(model)).font(Theme.display(min(max(space.size.height * 0.075, 26), 54))).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.4)
                         .accessibilityLabel(HomeText.headline(model)).accessibilityAddTraits(.isHeader)
+                    if let split = HomeText.split(model) { Text(split).font(.title3).monospacedDigit().foregroundStyle(Theme.soft).lineLimit(1).minimumScaleFactor(0.7) }
                     grew(isSmall: space.size.height < 520)
                     actions
                 }
@@ -178,12 +179,12 @@ private struct StripNames: View {
     let width: CGFloat
     var body: some View {
         GeometryReader { space in
-            let groups = world.root.children, parts = WorldLayout.strip(groups.map(\.size))
+            let groups = world.root.children, parts = WorldLayout.strip(groups.map(\.size)), named = Self.named(groups, parts, width)
             ZStack(alignment: .topLeading) {
                 ForEach(Array(zip(groups, parts)), id: \.0.id) { place, part in
                     // A thin part's name ends where the part does, in the room its neighbour leaves.
-                    let w = width * part.width, isOn = hover.place?.id == place.id || hover.place?.id == WorldLayout.part(of: place.id), isThin = w < 80, isLast = place.id == groups.last?.id
-                    let showsName = !isThin || isLast || width * (parts.last?.width ?? 0) > 58
+                    let w = width * part.width, isOn = hover.place?.id == place.id || hover.place?.id == WorldLayout.part(of: place.id), isThin = w < 80 && place.id != groups.first?.id
+                    let shift = named[place.id], showsName = shift != nil
                     Button { world.clicked(place, adds: false, twice: true) } label: {
                         VStack(alignment: isThin ? .trailing : .leading, spacing: 0) {
                             Spacer(minLength: 0)
@@ -192,7 +193,7 @@ private struct StripNames: View {
                                 Text(bytes(place.size)).font(.callout).foregroundStyle(.white).monospacedDigit()
                             }
                         }
-                        .lineLimit(1).fixedSize(horizontal: isThin, vertical: false).frame(width: max(w, 10), height: space.size.height, alignment: isThin ? .bottomTrailing : .bottomLeading).contentShape(Rectangle())
+                        .lineLimit(1).fixedSize(horizontal: w < 80, vertical: false).offset(x: shift ?? 0).frame(width: max(w, 10), height: space.size.height, alignment: isThin ? .bottomTrailing : .bottomLeading).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).offset(x: width * part.x).onHover { if $0 { world.point(at: place) } else if hover.place?.id == place.id { world.point(at: nil) } }
                     .help("\(place.name), \(bytes(place.size)). \(ShareKind(rawValue: place.id)?.meaning ?? "")")
@@ -201,6 +202,25 @@ private struct StripNames: View {
             }
         }
         .frame(width: width)
+    }
+
+    /// The groups whose names have room of their own, and how far each moves over for the next. What can go comes first, and the rest wait for the pointer.
+    private static func named(_ groups: [Place], _ parts: [(x: Double, width: Double)], _ width: CGFloat) -> [String: Double] {
+        let font = NSFont.preferredFont(forTextStyle: .callout)
+        var all = zip(groups, parts).enumerated().map { index, pair -> (id: String, left: Double, right: Double, first: Bool) in
+            let (place, part) = pair, w = part.width * width, x = part.x * width
+            let text = [place.name, bytes(place.size)].map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+            let leads = w >= 80 || index == 0
+            return (place.id, leads ? x : x + w - text, leads ? x + min(text, max(w, text)) : x + w, place.tone == .go || place.tone == .gone)
+        }
+        var kept: [(id: String, left: Double, right: Double, first: Bool)] = [], shifts: [String: Double] = [:]
+        // At the end of the strip, a thin part's name gives way to the one after it.
+        for i in all.indices.dropLast().reversed() where i > 0 && parts[i].width * width < 80 {
+            let over = min(max(all[i].right + 10 - all[i + 1].left, 0), 24)
+            all[i].left -= over; all[i].right -= over; shifts[all[i].id] = -over
+        }
+        for one in all.filter(\.first) + all.filter({ !$0.first }) where !kept.contains(where: { one.left < $0.right + 5 && $0.left < one.right + 5 }) { kept.append(one) }
+        return Dictionary(uniqueKeysWithValues: kept.map { ($0.id, shifts[$0.id] ?? 0) })
     }
 }
 
@@ -217,6 +237,16 @@ private struct StripNames: View {
         if model.isScanning, !model.isQuiet { return "Sifting…" }
         guard let found = model.found else { return "See what can go" }
         return found == 0 ? "Nothing to clear" : "\(bytes(found)) could go"
+    }
+    /// What the headline is made of, so that a smaller figure later on is no surprise.
+    static func split(_ model: Model) -> String? {
+        guard let clean = model.clean, let found = model.found, found > 0, !model.isScanning || model.isQuiet else { return nil }
+        func sum(_ items: [CleanItem]) -> Int64 { items.reduce(0) { $0 + $1.size } }
+        let safe = sum(clean.filter { $0.category.advice == .rebuildable && model.canClean($0) }), locked = sum(clean.filter { !model.canClean($0) }), rest = max(found - safe - locked, 0)
+        var parts = [safe > 0 ? "\(bytes(safe)) is safe to remove" : "None of it is labelled safe to remove"]
+        if rest > 0 { parts.append("\(bytes(rest)) needs a look first") }
+        if locked > 0 { parts.append("\(bytes(locked)) is locked for now") }
+        return parts.joined(separator: ", ")
     }
     static func when(_ model: Model) -> String {
         if model.isRestoring { return "Opening your last results…" }

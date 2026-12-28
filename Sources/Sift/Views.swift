@@ -139,7 +139,7 @@ struct PickList<Footer: View>: View {
     }
 
     private func rows(_ picks: [Pick], _ largest: Int64) -> some View {
-        ForEach(picks) { pick in PickRow(isPicked: model.selected.contains(pick.id), pick: pick, showsLock: canRemove, largest: largest, open: canOpen(pick) ? { open(pick) } : nil).tag(pick.id) }
+        ForEach(picks) { pick in PickRow(isPicked: model.selected.contains(pick.id), pick: pick, showsLock: canRemove, largest: largest, open: canOpen(pick) ? { open(pick) } : nil).linked(model.world, (pick.app == nil ? "" : "app:") + pick.id, pick.name, pick.size).tag(pick.id) }
     }
 
     private func canOpen(_ pick: Pick) -> Bool { pick.app == nil && pick.advice != nil && (pick.isFolder() || pick.place != nil) }
