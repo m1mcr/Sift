@@ -77,7 +77,7 @@ final class Stage: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
             self?.loop = CFRunLoopGetCurrent()
             RunLoop.current.add(Port(), forMode: .common)
             started.signal()
-            while self?.isOver == false { autoreleasepool { _ = RunLoop.current.run(mode: .default, before: .distantFuture) } }
+            while autoreleasepool(invoking: { self?.isOver == false }) { autoreleasepool { _ = RunLoop.current.run(mode: .default, before: .distantFuture) } }
         }
         thread.name = "Grains"; thread.qualityOfService = .userInteractive; thread.stackSize = 1 << 20
         thread.start(); started.wait()
@@ -94,9 +94,17 @@ final class Stage: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
 
     /// Runs something on the drawing thread, before its next frame.
     private func post(_ work: @escaping () -> Void) {
+        closing.lock(); defer { closing.unlock() }
+        // Work left on a loop that has ended would never run, and would keep this and everything it draws into.
+        guard !isClosed else { return }
         CFRunLoopPerformBlock(loop, CFRunLoopMode.commonModes.rawValue, work); CFRunLoopWakeUp(loop)
     }
-    func close() { post { [self] in link?.invalidate(); link = nil; isOver = true; CFRunLoopStop(CFRunLoopGetCurrent()) } }
+    private let closing = NSLock()
+    private var isClosed = false
+    func close() {
+        post { [self] in link?.invalidate(); link = nil; pending = []; isOver = true; CFRunLoopStop(CFRunLoopGetCurrent()) }
+        closing.lock(); isClosed = true; closing.unlock()
+    }
 
     // MARK: Shapes, made to one side
 

@@ -47,7 +47,7 @@ final class StageView: NSView, CALayerDelegate {
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
     nonisolated func action(for layer: CALayer, forKey event: String) -> CAAction? { NSNull() }
-    func close() { watching.forEach(NotificationCenter.default.removeObserver); watching = []; stage?.close(); stage = nil }
+    func close() { watching.forEach(NotificationCenter.default.removeObserver); watching = []; stage?.layer.removeFromSuperlayer(); stage?.close(); stage = nil }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
