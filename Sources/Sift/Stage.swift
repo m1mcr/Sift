@@ -105,7 +105,7 @@ final class Stage: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
     private var shape = Arrangement(), slots: [UInt32] = [], shapeKind = Tableau.Kind.rest   // Only touched on `maker`.
     private var asked = 0
 
-    private struct Swap { let goals: MTLBuffer, source: MTLBuffer, count: Int, shape: Arrangement, picture: Tableau, carry: (scale: Float, shift: SIMD2<Float>), isFirst: Bool, isQuiet: Bool, falls: Bool }
+    private struct Swap { let goals: MTLBuffer, source: MTLBuffer, count: Int, whole: Int, shape: Arrangement, picture: Tableau, carry: (scale: Float, shift: SIMD2<Float>), isFirst: Bool, isQuiet: Bool, falls: Bool }
 
     /// Takes on a new shape. `make` runs to one side, and `done` hears how big each grain is once it's ready.
     func show(in area: CGRect, still: Bool, isNear: Bool, make: @escaping @Sendable () -> Tableau, done: @escaping @Sendable (Tableau, Int64) -> Void) {
@@ -157,13 +157,13 @@ final class Stage: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
             }
         }
         let k = old.base.unit / new.base.unit
-        return Swap(goals: goals, source: source, count: count, shape: new, picture: picture,
+        return Swap(goals: goals, source: source, count: count, whole: new.dots.count, shape: new, picture: picture,
                     carry: (Float(k), SIMD2(Float((old.base.x - new.base.x) / new.base.unit), Float((old.base.y - new.base.y) / new.base.unit))), isFirst: old.dots.isEmpty, isQuiet: isQuiet, falls: falls)
     }
 
     // MARK: On the drawing thread
 
-    private var goals: MTLBuffer?, state: MTLBuffer?, count = 0, pending: [Swap] = []
+    private var goals: MTLBuffer?, state: MTLBuffer?, count = 0, whole = 0, pending: [Swap] = []
     private var spots: [Spot] = [], picture = Tableau(), base = (x: 0.0, y: 0.0, unit: 1.0), leafOf: [Int: Int] = [:]
     private var leaves: [Leaf] = [], leafRing: [MTLBuffer] = [], leafTurn = 0
     private var lit: Set<String> = [], held: (spot: Int, shift: SIMD2<Float>)?
@@ -184,7 +184,7 @@ final class Stage: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
     private func take(_ swap: Swap, area rect: CGRect?, still: Bool, isNear: Bool) {
         // Nothing is drawn while hidden, so only the latest shape is kept, and it starts out settled.
         if isHidden && meter == nil || pending.count > 6 { pending = [swap]; state = nil } else { pending.append(swap) }
-        base = swap.shape.base; count = swap.count
+        base = swap.shape.base; count = swap.count; whole = swap.whole
         isStill = still
         guard !swap.isQuiet else { wake(); return }
         let old = picture, isNew = area == .zero
@@ -489,7 +489,7 @@ final class Stage: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
         var found = Audit(); let done = DispatchSemaphore(value: 0)
         post { [self] in
             defer { done.signal() }
-            found.kind = picture.kind; found.waiting = pending.count; found.names = letters.boxes; found.wanted = spots.reduce(0) { $0 + $1.grains }
+            found.kind = picture.kind; found.waiting = pending.count; found.names = letters.boxes; found.wanted = whole
             guard let state, let goals, count > 0, let copy = kit.device.makeBuffer(length: Self.stateStride * count, options: .storageModeShared), let commands = kit.queue.makeCommandBuffer(), let encoder = commands.makeBlitCommandEncoder() else { return }
             encoder.copy(from: state, sourceOffset: 0, to: copy, destinationOffset: 0, size: copy.length); encoder.endEncoding(); commands.commit(); commands.waitUntilCompleted()
             let goal = goals.contents().bindMemory(to: Goal.self, capacity: count)

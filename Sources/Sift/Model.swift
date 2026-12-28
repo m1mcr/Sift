@@ -110,8 +110,8 @@ struct Notice: Identifiable {
         world.mesh = nil; world.picked = []; world.point(at: nil)
         // A filter or selection left over from another page would act on things out of sight.
         set(\.search, ""); set(\.selected, []); set(\.spot, nil); set(\.deck, nil); set(\.hovered, nil)
-        // A short fade between places, and none with Reduce Motion.
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { place = next } else { withAnimation(.easeOut(duration: 0.18)) { place = next } }
+        // The page changes at once, and the grains do the moving.
+        place = next
     }
 
     /// Setting a published value redraws the window even when nothing changed, so this skips that.

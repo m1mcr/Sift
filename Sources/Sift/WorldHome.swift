@@ -26,7 +26,7 @@ struct WorldHome: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        Group { if world.mesh == nil, world.stop == .answer { AnswerView(model: model, world: world).transition(.arriving) } else { map.transition(.arriving) } }
+        Group { if world.mesh == nil, world.stop == .answer { AnswerView(model: model, world: world) } else { map } }
             .environment(\.colorScheme, .dark)
             .focusable().focused($isFocused).focusEffectDisabled()
             .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in guard world.mesh == nil else { return .ignored }; world.step(press.key == .rightArrow ? 1 : -1); return .handled }

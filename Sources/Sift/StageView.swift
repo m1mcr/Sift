@@ -98,6 +98,8 @@ final class StageView: NSView, CALayerDelegate {
         if new.lit != old.lit || isFirst { stage.light(new.lit) }
         if new.isSifting != old.isSifting || isFirst { stage.sift(new.isSifting) }
     }
+    /// For tests: the shape last asked for.
+    var kindShown: Tableau.Kind { recipe.kind }
     func recentre() { stage?.recentre() }
     func step(_ factor: Double) { stage?.step(factor) }
     /// Lets a pile fall back to where it belongs.
