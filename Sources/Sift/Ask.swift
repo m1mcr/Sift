@@ -12,6 +12,7 @@ struct Asking: Identifiable {
 extension Model {
     func askAbout(_ picks: [Pick]) {
         ask(about: picks.map { pick in
+            if pick.app == nil, let item = bloat?.background.first(where: { $0.path == pick.id }) { return subject(item) }
             let path = pick.app?.path ?? pick.items?.first?.path ?? pick.id
             let kind = pick.app != nil ? "App" : (pick.isFolder() || DiskItem.isFolder(path)) ? "Folder" : "File"
             return Question.Subject(name: pick.name, kind: kind, size: pick.size, owner: pick.app?.bundleID, path: path, advice: pick.app != nil ? .app : pick.advice, lock: pick.lock())
@@ -23,8 +24,8 @@ extension Model {
     func askAbout(_ card: Deck.Card) {
         ask(about: [Question.Subject(name: card.title, kind: card.kind, size: card.size, path: card.place, advice: card.advice, lock: card.lock)])
     }
-    func askAbout(_ item: BackgroundItem) {
-        ask(about: [Question.Subject(name: item.label, kind: "Background item", owner: item.program.map { ($0 as NSString).lastPathComponent }, path: item.path, advice: Explanations.describe(item.path).advice)])
+    private func subject(_ item: BackgroundItem) -> Question.Subject {
+        Question.Subject(name: item.label, kind: "Background item", owner: item.program.map { ($0 as NSString).lastPathComponent }, path: item.path, advice: Explanations.describe(item.path).advice)
     }
     func ask(about subjects: [Question.Subject]) { if !subjects.isEmpty { asking = Asking(subjects: subjects) } }
 
@@ -42,7 +43,7 @@ extension Model {
             case .cleanup: askAbout((clean ?? []).filter { chosen.contains($0.id) }.compactMap { pick($0) })
             case .duplicates: askAbout(paths: (duplicates ?? []).flatMap { group in group.paths.filter(duplicateChosen.contains).map { ($0, group.size) } })
             case .apps: askAbout((bloat?.apps ?? []).filter { selected.contains($0.path) }.map(pick))
-            case .background: askAbout(paths: (bloat?.background ?? []).filter { selected.contains($0.path) }.map { ($0.path, 0) })
+            case .background: ask(about: (bloat?.background ?? []).filter { selected.contains($0.path) }.map(subject))
             case .leftovers: askAbout((bloat?.leftovers ?? []).map(Pick.leftover).filter { selected.contains($0.id) })
             case .explorer: askAbout(paths: entries.filter { selected.contains($0.path) }.map { ($0.path, $0.size) })
             default: askAbout(paths: selected.filter { $0.hasPrefix("/") }.sorted().map { ($0, 0) })

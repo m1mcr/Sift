@@ -1,4 +1,5 @@
 import AppKit
+import IOKit.ps
 import SiftField
 import SwiftUI
 
@@ -192,6 +193,24 @@ final class StageView: NSView, CALayerDelegate {
 enum Power {
     static var isLight: Bool {
         let info = ProcessInfo.processInfo
-        return info.isLowPowerModeEnabled || info.thermalState == .serious || info.thermalState == .critical
+        return info.isLowPowerModeEnabled || info.thermalState == .serious || info.thermalState == .critical || isLow
     }
+    /// A fifth of the battery or less, and not plugged in. Looked up at most once a minute.
+    private static var isLow: Bool {
+        let now = Date()
+        lock.lock(); defer { lock.unlock() }
+        if now.timeIntervalSince(looked) > 60 || now < looked {
+            looked = now
+            low = false
+            if let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(), IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String? == kIOPSBatteryPowerValue, let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] {
+                low = list.contains { one in
+                    guard let about = IOPSGetPowerSourceDescription(info, one)?.takeUnretainedValue() as? [String: Any], let left = about[kIOPSCurrentCapacityKey] as? Int, let most = about[kIOPSMaxCapacityKey] as? Int, most > 0 else { return false }
+                    return left * 5 <= most
+                }
+            }
+        }
+        return low
+    }
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var looked = Date.distantPast, low = false
 }

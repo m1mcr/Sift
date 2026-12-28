@@ -331,11 +331,14 @@ struct Notice: Identifiable {
     func sweep(full: Bool) {
         guard !isPreparingSweep, !isRemoving else { return }
         isPreparingSweep = true
+        // New results wait while someone is choosing, and a sweep must never start from old ones.
+        world.mesh = nil; deck = nil
         Task {
             if isQuiet { isQuiet = false } else if !isScanning { scan() }
             await task?.value
             // Stopping the scan stops the sweep. What an earlier scan found isn't offered instead.
             if task?.isCancelled == true { isPreparingSweep = false; return }
+            guard isFresh else { isPreparingSweep = false; notice = Notice(title: "Scan again first", message: "Sift couldn't check what is on this Mac now, so there's nothing to review."); return }
             if full {
                 if !isCheckingLanguages, languages == nil { checkLanguages() }
                 await languageTask?.value

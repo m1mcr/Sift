@@ -154,7 +154,8 @@ private struct AnswerView: View {
 
     private var actions: some View {
         HStack(spacing: 10) {
-            if model.isScanning, !model.isQuiet { Button("Stop") { model.cancel() }.buttonStyle(.quiet).help("Stop and keep the previous results") }
+            if model.waiting != nil { ProgressView().controlSize(.small); Text("Checking the real files before the review…").foregroundStyle(Theme.soft); Button("Stop") { model.stopWaiting() }.buttonStyle(.quiet) }
+            else if model.isScanning, !model.isQuiet { Button("Stop") { model.cancel() }.buttonStyle(.quiet).help("Stop and keep the previous results") }
             else if model.found == nil { Button("Scan this Mac") { model.scan() }.buttonStyle(.main).lit(model.spot == "scan").disabled(model.isRestoring) }
             else {
                 Button("Go Through It") { model.open(.cleanup); model.startDeck() }.buttonStyle(.main).disabled((model.clean ?? []).isEmpty).help("One thing at a time: keep it or let it go (⌘D). Nothing moves until you review it.")

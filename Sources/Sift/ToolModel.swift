@@ -45,8 +45,16 @@ import SwiftUI
 
     func loadSettings() {
         Task { stored = await SettingStore.read() }
-        Task { protections = await Protection.read() }
+        Task { protections = await Self.readProtections() }
         disks = Disks.list()
+    }
+
+    /// Each answer comes from a separate tool, so all of them are asked at once.
+    static func readProtections() async -> [Protection: Bool] {
+        await withTaskGroup(of: (Protection, Bool?).self) { group in
+            for item in Protection.allCases { group.addTask { (item, await item.isOn()) } }
+            return await group.reduce(into: [:]) { $0[$1.0] = $1.1 }
+        }
     }
 
     /// Something to confirm before a change that weakens your Mac or gets in your way.
@@ -57,7 +65,7 @@ import SwiftUI
             self.isProtecting = true
             Task {
                 let problem = await item.set(on)
-                self.protections = await Protection.read()
+                self.protections = await Self.readProtections()
                 self.isProtecting = false
                 if let problem { self.problem = Notice(title: "Not changed", message: problem) }
             }

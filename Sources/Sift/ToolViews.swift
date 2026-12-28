@@ -197,6 +197,8 @@ struct CleanupPage: View {
             .quietList()
             SelectionBar(count: picked.count, size: picked.reduce(0) { $0 + $1.size }, isBusy: model.isRemoving) {
                 model.reviewChoices()
+            } extra: {
+                if !picked.isEmpty { AskButton { model.askAboutChoice() }.fixedSize() }
             }
         }
     }
@@ -353,9 +355,22 @@ struct DuplicatesPage: View {
                 } extra: {
                     Button("Select Extras") { model.duplicateChosen = Set(groups.flatMap(\.extras)) }
                     Button("Clear") { model.duplicateChosen = [] }.disabled(model.duplicateChosen.isEmpty)
+                    if !model.duplicateChosen.isEmpty { AskButton { model.askAboutChoice() }.fixedSize() }
                 }
             }
         }
+    }
+}
+
+/// What Sift keeps between openings, and the way to stop it.
+private struct SavedMenu: View {
+    @ObservedObject var model: Model
+    var body: some View {
+        Menu("Saved Results") {
+            Toggle("Keep Results Between Openings", isOn: Binding { model.keepsResults } set: { model.keepsResults = $0; if !$0 { model.forgetSaved() } })
+            Button("Clear Saved Results") { model.forgetSaved() }
+        }
+        .fixedSize().lit(model.spot == "saved").help("The last scan's results and folder totals, kept only on this Mac so that Sift can open with an answer. A removal never uses them.")
     }
 }
 
@@ -382,7 +397,7 @@ struct HistoryPage: View {
                 }
             }
             if picked.isEmpty {
-                ActionBar(title: model.history.isEmpty ? "The Trash" : "Select anything to put it back", lines: ["Space is freed when you empty the Trash in Finder."]) { Button("Open Trash") { Model.openTrash() } }
+                ActionBar(title: model.history.isEmpty ? "The Trash" : "Select anything to put it back", lines: ["Space is freed when you empty the Trash in Finder."]) { SavedMenu(model: model); Button("Open Trash") { Model.openTrash() } }
             } else {
                 ActionBar(title: picked.count == 1 ? (picked[0].original as NSString).lastPathComponent : "\(picked.count) selected, \(bytes(picked.reduce(0) { $0 + $1.size }))",
                           lines: picked.count == 1 ? [tidy(picked[0].original), "Removed " + picked[0].date.formatted(date: .abbreviated, time: .shortened)] : [],

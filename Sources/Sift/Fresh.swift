@@ -51,11 +51,10 @@ extension Model {
         let scan = SavedScan(date: results.started, isLimited: results.isLimited, total: diskTotal, free: diskFree, clean: results.clean, bloat: results.bloat, hidden: results.hidden), past = PastScan(scan)
         work(out: past)
         guard keepsResults else { return }
-        Task.detached(priority: .utility) { [weak self] in
+        Task { [weak self] in
             // Nearly full or not, a failed save only means the next start shows less.
-            try? Saved.save(scan); try? Saved.remember(past)
-            let all = Saved.past()
-            await MainActor.run { self?.pastScans = all }
+            let all = await Task.detached(priority: .utility) { try? Saved.save(scan); try? Saved.remember(past); return Saved.past() }.value
+            self?.pastScans = all
         }
     }
     private func work(out now: PastScan) { change = Saved.changes(now, since: pastScans) }

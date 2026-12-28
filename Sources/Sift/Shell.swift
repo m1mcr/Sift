@@ -130,7 +130,7 @@ struct ScanBar: View {
             ProgressView().controlSize(.small)
             Text(model.waiting != nil ? "Checking the real files before the review…" : model.isScanning ? "Scanning your Mac…" : "Testing apps for unused languages…").foregroundStyle(.secondary)
             Spacer()
-            Button("Stop") { if model.isScanning { model.cancel() } else { model.checkLanguages() } }.help("Stop and keep the previous results")
+            Button("Stop") { if model.waiting != nil { model.stopWaiting(); if model.isScanning, !model.isQuiet { model.cancel() } } else if model.isScanning { model.cancel() } else { model.checkLanguages() } }.help("Stop and keep the previous results")
         }
         .strip().help(model.status)
     }
