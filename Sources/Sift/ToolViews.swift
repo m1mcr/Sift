@@ -53,6 +53,7 @@ struct RemovalSheet: View {
                 Text(bytes(size)).monospacedDigit().foregroundStyle(.secondary)
             }
         }
+        .toggleStyle(GrainTick(goes: true)).listRowSeparator(.hidden)
     }
 }
 
@@ -95,7 +96,7 @@ struct LanguagesPage: View {
                 Text("Keeping \(model.keptLanguages.map(Self.title).sorted().joined(separator: ", "))").lineLimit(2)
                 Menu("Keep More") {
                     ForEach(Self.offered.sorted { Self.title($0) < Self.title($1) }, id: \.self) { code in
-                        Toggle(Self.title(code), isOn: LanguageCleaner.systemLanguages.contains(code) ? .constant(true) : model.isOn(\.extraLanguages, code))
+                        Toggle(Self.title(code), isOn: LanguageCleaner.systemLanguages.contains(code) ? .constant(true) : model.isOn(\.extraLanguages, code)).toggleStyle(.automatic)
                     }
                 }
                 .fixedSize().disabled(model.isCheckingLanguages)
@@ -125,7 +126,7 @@ struct LanguagesPage: View {
                 ForEach(apps) { app in
                     let isProtected = model.isProtected(path: app.path, id: app.bundleID)
                     HStack(spacing: 12) {
-                        Toggle("Clean \(app.name)", isOn: model.isOn(\.languageChosen, app.path)).labelsHidden().disabled(!model.canClean(app))
+                        Toggle("Clean \(app.name)", isOn: model.isOn(\.languageChosen, app.path)).toggleStyle(GrainTick(goes: true, showsLabel: false)).disabled(!model.canClean(app))
                         Image(nsImage: NSWorkspace.shared.icon(forFile: app.path)).resizable().frame(width: 24, height: 24).accessibilityHidden(true)
                         Text(app.name).lineLimit(1)
                         if isProtected { Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true) }
@@ -193,7 +194,7 @@ struct CleanupPage: View {
             }
             .quietList()
             SelectionBar(count: picked.count, size: picked.reduce(0) { $0 + $1.size }, isBusy: model.isRemoving) {
-                model.ask("Clean up \(picked.count) items?", note: "Close any app whose files are listed here first.", items: picked.flatMap(\.parts))
+                model.reviewChoices()
             }
         }
     }
@@ -227,7 +228,7 @@ struct CleanupPage: View {
             Spacer(minLength: 12)
             SafetyBadge(advice: kind.advice).frame(width: 124, alignment: .leading)
             SizeText(size: items.reduce(0) { $0 + $1.size })
-            Toggle("Clean \(kind.rawValue)", isOn: model.isOn(items)).labelsHidden().toggleStyle(.switch).controlSize(.small)
+            Toggle("Clean \(kind.rawValue)", isOn: model.isOn(items)).toggleStyle(GrainSwitch(goes: true))
                 .disabled(!items.contains { model.canClean($0) })
         }
     }
@@ -244,7 +245,7 @@ struct CleanupPage: View {
                 Text(bytes(item.size)).monospacedDigit().padding(.trailing, 28)
             }
         }
-        .disabled(!model.canClean(item))
+        .toggleStyle(GrainTick(goes: true)).disabled(!model.canClean(item))
         .overlay(alignment: .trailing) { if let path = item.parts.first?.path { openButton(item, path) } }
         .contextMenu { if let path = item.parts.first?.path { Button("Show in Finder") { Model.reveal(path) } } }
         .plainRow()
@@ -299,7 +300,7 @@ struct DuplicatesPage: View {
         }
         VStack(spacing: 0) {
             HStack(spacing: 14) {
-                ForEach(DuplicateFinder.defaultFolders, id: \.self) { Toggle($0, isOn: model.isOn(\.duplicateFolders, $0)) }
+                ForEach(DuplicateFinder.defaultFolders, id: \.self) { Toggle($0, isOn: model.isOn(\.duplicateFolders, $0)).toggleStyle(GrainTick()) }
                 Spacer()
                 if model.isComparing { ProgressView().controlSize(.small) }
                 Button(model.isComparing ? "Stop" : "Find Duplicates") { model.findDuplicates() }.disabled(model.duplicateFolders.isEmpty || !model.hasFullAccess)
@@ -325,9 +326,10 @@ struct DuplicatesPage: View {
                                     } else if path == group.paths.first {
                                         Text("Oldest").font(.callout).foregroundStyle(.secondary)
                                     }
+                                    Spacer(minLength: 0)
                                 }
                             }
-                            .disabled(group.managed.contains(path))
+                            .toggleStyle(GrainTick(goes: true)).disabled(group.managed.contains(path))
                             .contextMenu { Button("Show in Finder") { Model.reveal(path) } }
                             .plainRow()
                         }
@@ -335,10 +337,7 @@ struct DuplicatesPage: View {
                 }
                 .quietList()
                 SelectionBar(count: model.duplicateChosen.count, size: sizes, isBusy: model.isRemoving) {
-                    let items = groups.flatMap { group in
-                        group.paths.filter(model.duplicateChosen.contains).map { RemovalItem(path: $0, size: group.size) }
-                    }
-                    model.ask(items.count == 1 ? "Remove 1 duplicate?" : "Remove \(items.count) duplicates?", note: "Sift compares each file again first, and always leaves one identical copy.", items: items)
+                    model.reviewChoices()
                 } extra: {
                     Button("Select extra copies") { model.duplicateChosen = Set(groups.flatMap(\.extras)) }
                     Button("Clear") { model.duplicateChosen = [] }.disabled(model.duplicateChosen.isEmpty)

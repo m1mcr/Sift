@@ -1,5 +1,6 @@
 import AppKit
 import SiftCore
+import SiftField
 import SwiftUI
 
 enum Page: String, CaseIterable, Identifiable {
@@ -44,9 +45,12 @@ struct Notice: Identifiable {
 
 @MainActor final class Model: ObservableObject {
     /// The page on screen. Overview is the home screen.
-    @Published private(set) var page = Page.overview { didSet { if page != oldValue { leave() } } }
+    /// The page and the open place change together, so moving around redraws the window once.
+    private struct Spot: Equatable { var page = Page.overview, index: Area? }
+    @Published private var place = Spot()
+    var page: Page { place.page }
+    var index: Area? { place.index }
     /// The place whose list of pages is showing, in front of `page`.
-    @Published private(set) var index: Area?
     /// The highlighted line in a place's list.
     @Published var cursor = 0
     /// Rows picked in the list on screen, by path or name.
@@ -58,42 +62,66 @@ struct Notice: Identifiable {
     @Published var findText = "" { didSet { findCursor = 0 } }
     @Published var findCursor = 0
 
+    /// The group of grains under the pointer.
+    @Published var hovered: String?
+    private var pointed: String?
+    /// The pointer leaving a group only undoes what the pointer did, so it can't undo the arrow keys.
+    func point(at group: String, _ isInside: Bool) {
+        if isInside { pointed = group; set(\.hovered, group) } else if pointed == group { pointed = nil; if hovered == group { hovered = nil } }
+    }
+    /// The disk in groups that never overlap.
+    @Published private(set) var shares: [Share] = []
+    /// Going through a list one thing at a time, when that's open.
+    @Published var deck: Deck?
+    /// What the last removal or Put Back did.
+    @Published var landing: Landing?
+    private var scannedAt = Date.distantPast
+
     var isHome: Bool { index == nil && page == .overview }
 
     func open(_ page: Page, spot: String? = nil) {
-        glide {
-            trail = []; index = nil; isFinding = false
-            self.page = page
-            self.spot = spot
-        }
+        go(page)
+        set(\.spot, spot)
         if page == .explorer { load(folder) }
     }
-    func open(_ area: Area) { glide { page = .overview; index = area; cursor = 0; isFinding = false; spot = nil } }
+    func open(_ area: Area) { go(.overview, area); set(\.cursor, 0); set(\.spot, nil) }
+
+    private func go(_ page: Page, _ index: Area? = nil, keepsTrail: Bool = false) {
+        let next = Spot(page: page, index: index)
+        if !keepsTrail, !trail.isEmpty { trail = [] }
+        set(\.isFinding, false)
+        guard next != place else { return }
+        // A filter or selection left over from another page would act on things out of sight.
+        set(\.search, ""); set(\.selected, []); set(\.spot, nil); set(\.deck, nil); set(\.hovered, nil)
+        // A short fade between places, and none with Reduce Motion.
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { place = next } else { withAnimation(.easeOut(duration: 0.18)) { place = next } }
+    }
+
+    /// Setting a published value redraws the window even when nothing changed, so this skips that.
+    private func set<Value: Equatable>(_ path: ReferenceWritableKeyPath<Model, Value>, _ value: Value) {
+        if self[keyPath: path] != value { self[keyPath: path] = value }
+    }
 
     /// Where Back leads, and nil at home.
     var backTitle: String? {
+        if deck != nil { return "Full list" }
         if index != nil { return "Home" }
         if page == .explorer, let last = trail.last { return last.page == .explorer ? (last.folder == NSHomeDirectory() ? "Home folder" : (last.folder as NSString).lastPathComponent) : last.page.rawValue }
         return page == .overview ? nil : page.area?.rawValue ?? "Home"
     }
     func back() {
         if isFinding { isFinding = false }
+        else if landing != nil { landing = nil }
+        else if deck != nil { deck = nil }
         else if index != nil { open(.overview) }
         else if page == .explorer, let last = trail.popLast() {
-            glide { page = last.page }
+            go(last.page, keepsTrail: true)
             search = ""
             if last.page == .explorer { load(last.folder) }
         }
         else if let area = page.area { open(area); cursor = 0 }
         else if page != .overview { open(.overview) }
     }
-
-    /// A short fade between places, and none with Reduce Motion.
-    private func glide(_ change: () -> Void) {
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { change() } else { withAnimation(.snappy(duration: 0.3), change) }
-    }
-    /// A filter or selection left over from another page would act on things out of sight.
-    private func leave() { search = ""; selected = []; spot = nil }
 
     @Published var bloat: BloatReport?
     @Published var hidden: HiddenReport?
@@ -153,12 +181,25 @@ struct Notice: Identifiable {
             .resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityKey])
         diskTotal = Int64(values?.volumeTotalCapacity ?? 0)
         diskFree = Int64(values?.volumeAvailableCapacity ?? 0)
+        recount()
+    }
+
+    /// Works out the groups again. Only called when something they depend on changes.
+    private func recount() {
+        guard let clean, let bloat, let hidden else { shares = DiskShares.beforeScan(total: diskTotal, free: diskFree); return }
+        // Another disk has its own Trash, which takes no space on this one.
+        let trashed = history.filter { !$0.trashed.isEmpty && !$0.trashed.hasPrefix("/Volumes/") && FileManager.default.fileExists(atPath: $0.trashed) }
+            .map { DiskShares.Trashed(original: $0.original, size: $0.size, wasScanned: $0.date < scannedAt) }
+        shares = DiskShares.sorted(total: diskTotal, free: diskFree, clean: clean.flatMap(\.parts),
+                                   apps: bloat.apps.flatMap { [RemovalItem(path: $0.path, size: $0.appSize)] + $0.support }, hidden: hidden, trashed: trashed)
     }
 
     func scan() {
         guard !isScanning else { return }
         refreshDisk()
+        landing = nil; deck = nil
         isScanning = true
+        let started = Date()
         status = "Starting…"
         measured = [:]
         let access = ScanAccess(fullDiskAccess: hasFullAccess)
@@ -175,6 +216,8 @@ struct Notice: Identifiable {
             if !Task.isCancelled {
                 bloat = b; hidden = h; clean = c
                 chosen = Set(c.filter { $0.category.selectedByDefault && canClean($0) }.map(\.id))
+                scannedAt = started
+                withAnimation { refreshDisk() }
             }
             isScanning = false
         }
@@ -286,6 +329,7 @@ struct Notice: Identifiable {
         let apps = current.languages.filter { requestChosen.contains("languages:" + $0.path) && canClean($0) }
         let groups = duplicates ?? []
         request = nil
+        landing = nil
         isRemoving = true
         Task {
             let (outcome, languageRecords) = await Task.detached {
@@ -308,14 +352,24 @@ struct Notice: Identifiable {
             isRemoving = false
             let moved = outcome.removed + languageRecords
             let freed = moved.reduce(0) { $0 + $1.size }
-            var message = moved.isEmpty ? "" : "Empty the Trash when you're sure, and the space will be freed. Until then you can put items back from History."
+            var message = ""
             if !outcome.failed.isEmpty {
-                message += (message.isEmpty ? "" : "\n\n") + "Not moved:\n" + outcome.failed.prefix(8).map { "\(($0.path as NSString).lastPathComponent): \($0.reason)" }.joined(separator: "\n")
+                message = "Not moved:\n" + outcome.failed.prefix(8).map { "\(($0.path as NSString).lastPathComponent): \($0.reason)" }.joined(separator: "\n")
                 if outcome.failed.count > 8 { message += "\nand \(outcome.failed.count - 8) more" }
+                if !moved.isEmpty { message += "\n\n" }
             }
+            if !moved.isEmpty { message += "Empty the Trash when you're sure, and the space will be freed. Until then you can put items back from History." }
             message += saveHistory()
-            notice = Notice(title: moved.isEmpty ? "Nothing was moved" : "\(bytes(freed)) moved to the Trash", message: message)
+            if moved.isEmpty { notice = Notice(title: "Nothing was moved", message: message) } else {
+                deck = nil
+                land(Landing(title: "\(bytes(freed)) moved to the Trash" + (outcome.failed.isEmpty ? "" : ", \(outcome.failed.count) stayed"), message: message, moved: moved.count, stayed: outcome.failed.count, isLifting: false, records: moved))
+            }
         }
+    }
+
+    private func land(_ new: Landing) {
+        landing = new
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [.announcement: new.title + ". " + new.message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
     private func saveHistory() -> String {
@@ -351,6 +405,7 @@ struct Notice: Identifiable {
     }
 
     func putBack(_ records: [TrashRecord]) {
+        guard !isRemoving else { return }
         var done: [TrashRecord] = [], failed: [String] = []
         for record in records {
             if let reason = Remover.putBack(record) { failed.append((record.original as NSString).lastPathComponent + ": " + reason) } else { done.append(record) }
@@ -360,13 +415,18 @@ struct Notice: Identifiable {
         selected = []
         measured = [:]
         entries = []
+        if page == .explorer { load(folder) }
         var message = done.isEmpty ? "" : (done.count == 1 ? tidy(done[0].original) : "\(done.count) items are back where they were.") + "\nScan again to refresh the lists."
         if !failed.isEmpty {
             message += (message.isEmpty ? "" : "\n\nNot put back:\n") + failed.prefix(8).joined(separator: "\n")
             if failed.count > 8 { message += "\nand \(failed.count - 8) more" }
         }
         if !done.isEmpty { message += saveHistory() }
-        notice = Notice(title: done.isEmpty ? "Could not put it back" : "Put back", message: message)
+        refreshDisk()
+        landing = nil
+        if done.isEmpty { notice = Notice(title: "Could not put it back", message: message) } else {
+            land(Landing(title: "Put back", message: message, moved: done.count, stayed: failed.count, isLifting: true))
+        }
     }
 
     // MARK: Folder sizes, duplicates and repairs
@@ -376,8 +436,8 @@ struct Notice: Identifiable {
         let path = Explorer.normal(path)
         guard page != .explorer || path != folder else { return }
         trail.append((page, folder))
-        glide { index = nil; page = .explorer }
-        search = ""
+        go(.explorer, keepsTrail: true)
+        set(\.search, "")
         load(path)
     }
 

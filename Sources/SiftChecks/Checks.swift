@@ -1,5 +1,6 @@
 import Foundation
 @testable import SiftCore
+import SiftField
 
 // Plain checks instead of Swift Testing, whose macros ship only with Xcode.
 nonisolated(unsafe) var failures = 0
@@ -470,6 +471,70 @@ func diskHidesAndShows() async {
     print("  test disk hidden and shown again")
 }
 
+func sharesNeverCountTwice() {
+    func node(_ path: String, _ size: Int64) -> HiddenNode { let n = HiddenNode(path: path, isDirectory: true); n.size = size; return n }
+    let home = "/Users/x", lib = home + "/Library"
+    let hidden = HiddenReport(groups: [
+        HiddenGroup(area: .library, items: [node(lib + "/Application Support", 300), node(lib + "/Caches", 90)], smallItemsSize: 10, smallItemsCount: 1),
+        HiddenGroup(area: .home, items: [node(home + "/.Trash", 30)], smallItemsSize: 0, smallItemsCount: 0),
+    ], unreadable: [], skipped: [])
+    let clean = [RemovalItem(path: lib + "/Caches/a", size: 40), RemovalItem(path: lib + "/Caches/a/b", size: 10), RemovalItem(path: lib + "/Caches/a", size: 40),
+                 RemovalItem(path: home + "/p/node_modules", size: 50), RemovalItem(path: lib + "/Application Support/A/Cache", size: 20)]
+    let apps = [RemovalItem(path: "/Applications/A.app", size: 200), RemovalItem(path: lib + "/Application Support/A", size: 120), RemovalItem(path: lib + "/Caches/a", size: 40)]
+    let trashed = [DiskShares.Trashed(original: lib + "/Old", size: 30, wasScanned: true), DiskShares.Trashed(original: "/Applications/B.app", size: 10, wasScanned: false)]
+    func sizes(_ total: Int64) -> [ShareKind: Int64] {
+        Dictionary(uniqueKeysWithValues: DiskShares.sorted(total: total, free: 500, clean: clean, apps: apps, hidden: hidden, trashed: trashed, home: home).map { ($0.kind, $0.size) })
+    }
+    expect(sizes(2000) == [.clean: 110, .apps: 300, .hidden: 240, .trash: 40, .other: 810, .free: 500])
+    // More found than the disk says is used: the groups shrink, and still add up to the disk.
+    for total in [Int64(500), 560, 700, 1000, 1190] { expect(sizes(total).values.reduce(0, +) == total) }
+    // Moving something to the Trash changes its group, not the total or the free space.
+    let after = DiskShares.sorted(total: 2000, free: 500, clean: [], apps: apps, hidden: hidden, trashed: trashed + [DiskShares.Trashed(original: home + "/p/node_modules", size: 50, wasScanned: false)], home: home)
+    expect(after.reduce(0) { $0 + $1.size } == 2000 && after.first { $0.kind == .free }?.size == 500 && after.first { $0.kind == .trash }?.size == 90)
+    expect(DiskShares.beforeScan(total: 100, free: 30).map(\.size) == [70, 30])
+}
+
+func grainsAddUpAndFit() {
+    var random = SystemRandomNumberGenerator()
+    for _ in 0..<300 {
+        let sizes = (0..<Int.random(in: 1...12, using: &random)).map { _ in Bool.random() ? Int64.random(in: 0...9, using: &random) : Int64.random(in: 0...200_000_000_000, using: &random) }
+        let grains = DiskShares.grains(for: sizes, of: 500)
+        if sizes.contains(where: { $0 > 0 }) { expect(grains.reduce(0, +) == 500) }
+        expect(zip(sizes, grains).allSatisfy { ($0 > 0) == ($1 > 0) })
+    }
+    let counts = [24, 61, 255, 126, 5, 29]
+    for size in [CGSize(width: 740, height: 230), CGSize(width: 1020, height: 420)] {
+        let clusters = FieldLayout.clusters(counts, in: size).clusters
+        expect(clusters.allSatisfy { $0.slot.minX >= -0.5 && $0.slot.maxX <= size.width + 0.5 && $0.centre.y - $0.radius >= -0.5 })
+        expect(zip(clusters, clusters.dropFirst()).allSatisfy { $0.slot.maxX <= $1.slot.minX + 0.01 })
+        let strip = FieldLayout.strip(counts, in: CGSize(width: size.width, height: 44), rows: 5)
+        expect(strip.points.map(\.count) == counts)
+        expect(strip.points.joined().allSatisfy { $0.x >= 0 && $0.x <= size.width && $0.y >= 0 && $0.y <= 44 })
+    }
+}
+
+func oneAtATimeIsCareful() {
+    func card(_ id: String, lock: String? = nil, set: String? = nil) -> Deck.Card { Deck.Card(id: id, title: id, kind: "", note: "", place: "", advice: nil, size: 10, lock: lock, set: set) }
+    // It starts from what the list had selected, without anything locked.
+    var deck = Deck([card("a"), card("open", lock: "Quit it first"), card("c")], chosen: ["a", "open", "gone"])
+    expect(deck.going == ["a"])
+    deck.keep(); expect(deck.going.isEmpty && deck.position == 1)
+    expect(!deck.letGo() && deck.position == 1 && deck.going.isEmpty)
+    deck.keep(); expect(deck.letGo() && deck.isDone && deck.going == ["c"] && deck.goingSize == 10)
+    expect(!deck.letGo())
+    deck.undo(); expect(deck.current?.id == "c" && deck.going.isEmpty)
+    deck.undo(); deck.undo(); expect(deck.position == 0 && deck.going == ["a"] && !deck.canUndo)
+    deck.undo(); expect(deck.position == 0)
+    // One copy always stays, whatever order they're answered in and whatever was selected before.
+    let copies = [card("1", set: "s"), card("2", set: "s"), card("3", set: "s")]
+    expect(Deck(copies, chosen: ["1", "2", "3"]).going.count == 2)
+    var pile = Deck(copies, chosen: [])
+    expect(pile.going.isEmpty && pile.letGo() && pile.letGo() && !pile.letGo() && pile.going == ["1", "2"])
+    // A copy in a music library is locked, and counts as the one that stays.
+    var music = Deck([card("song", lock: "In your Music library", set: "m"), card("copy", set: "m")], chosen: [])
+    expect(!music.letGo()); music.keep(); expect(music.letGo() && music.going == ["copy"])
+}
+
 @main struct Checks {
     static func main() async throws {
         try countsOnlyHiddenContent()
@@ -503,7 +568,10 @@ func diskHidesAndShows() async {
         try await loginPictureGoesBackExactly()
         try await firefoxKeepsBookmarks()
         await diskHidesAndShows()
-        print(failures == 0 ? "All 31 checks passed" : "\(failures) expectations failed")
+        sharesNeverCountTwice()
+        grainsAddUpAndFit()
+        oneAtATimeIsCareful()
+        print(failures == 0 ? "All 34 checks passed" : "\(failures) expectations failed")
         exit(failures == 0 ? 0 : 1)
     }
 }

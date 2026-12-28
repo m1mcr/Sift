@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Somewhere the search box can lead. Opening one only shows it. It never runs, changes or removes anything.
 struct Destination: Identifiable {
-    enum Unfold { case nothing, group(String), tool(String), brew(String), settings(String), select(String) }
+    enum Unfold { case nothing, group(String), tool(String), brew(String), settings(String), select(String), deck }
     let title: String
     let page: Page
     var detail = ""
@@ -29,6 +29,9 @@ struct Destination: Identifiable {
             Destination(title: "Quick Sweep", page: .overview, detail: "Home", words: "clean one go", spot: "quick"),
             Destination(title: "Full Sweep", page: .overview, detail: "Home", words: "clean one go deep", spot: "full"),
             Destination(title: "Open Trash", page: .history, detail: "History", words: "bin"),
+            Destination(title: "Clean Up, one at a time", page: .cleanup, detail: "Clean Up", words: "keep let go decide cards", unfold: .deck),
+            Destination(title: "Leftovers, one at a time", page: .leftovers, detail: "Leftovers", words: "keep let go decide cards", unfold: .deck),
+            Destination(title: "Duplicates, one at a time", page: .duplicates, detail: "Duplicates", words: "keep let go decide cards", unfold: .deck),
             Destination(title: "Protect an app", page: .apps, detail: "Apps", words: "lock keep safe"),
         ]
         for kind in CleanCategory.allCases { all.append(Destination(title: kind.rawValue, page: .cleanup, detail: "Clean Up", words: kind.note, spot: kind.rawValue, unfold: .group(kind.group.rawValue))) }
@@ -45,7 +48,7 @@ struct Destination: Identifiable {
     /// Titles first, then the other words. Every word typed has to match somewhere.
     static func matching(_ text: String) -> [Destination] {
         let words = text.lowercased().split(separator: " ").map(String.init)
-        guard !words.isEmpty else { return all.filter { $0.spot == nil && $0.title != "Open Trash" && $0.title != "Protect an app" } }
+        guard !words.isEmpty else { return all.filter { $0.spot == nil && !$0.title.hasSuffix("one at a time") && $0.title != "Open Trash" && $0.title != "Protect an app" } }
         return all.enumerated().compactMap { order, item -> (Int, Int, Destination)? in
             let title = item.title.lowercased(), rest = (item.detail + " " + item.words).lowercased()
             guard words.allSatisfy({ title.contains($0) || rest.contains($0) }) else { return nil }
@@ -62,11 +65,13 @@ struct Destination: Identifiable {
         case .tool(let name): model.tools.openTools.insert(name)
         case .brew(let name): model.brew.open.insert(name)
         case .settings(let name): model.tools.settingsPage = name
-        case .select: break
+        case .select, .deck: break
         }
         model.open(page, spot: spot)
         // Picking the job shows what it does. Running it stays a separate click.
         if case .select(let id) = unfold { model.selected = [id] }
+        // Choosing one at a time removes nothing either. It shows the list if there is nothing to go through.
+        if case .deck = unfold { model.startDeck() }
     }
 }
 

@@ -113,7 +113,7 @@ struct ProtectionRows: View {
                     KeyMark()
                     Spacer()
                     if let isOn = tools.protections[item] {
-                        Toggle(item.title, isOn: Binding { isOn } set: { tools.protect(item, $0) }).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                        Toggle(item.title, isOn: Binding { isOn } set: { tools.protect(item, $0) }).toggleStyle(GrainSwitch())
                             .disabled(tools.isProtecting || (item == .blockAll && !isOn && tools.protections[.firewall] == false))
                     } else { Text("Unknown").foregroundStyle(.secondary) }
                 }
@@ -152,7 +152,7 @@ struct DiskRows: View {
                     Image(systemName: "externaldrive").foregroundStyle(.secondary)
                     Text(disk.name)
                     Spacer()
-                    Toggle("Hide \(disk.name)", isOn: Binding { disk.isHidden } set: { tools.hide(disk, $0) }).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    Toggle("Hide \(disk.name)", isOn: Binding { disk.isHidden } set: { tools.hide(disk, $0) }).toggleStyle(GrainSwitch())
                 }
                 .plainRow(isLit)
             }
@@ -183,7 +183,7 @@ struct SettingRow: View {
         switch setting.kind {
         case .toggle(let on, let off):
             Toggle(setting.title, isOn: Binding { tools.isOn(setting, on) } set: { tools.ask(setting, to: $0 ? on : off) })
-                .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                .toggleStyle(GrainSwitch())
         case .choice(let choices):
             Picker(setting.title, selection: Binding { choices.first { tools.isOn(setting, $0.value) }?.value ?? choices[0].value } set: { tools.set(setting, to: $0) }) {
                 ForEach(choices, id: \.value) { Text($0.name).tag($0.value) }
@@ -215,9 +215,9 @@ struct FindPage: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 TextField("File or folder name", text: $tools.query).textFieldStyle(.roundedBorder).onSubmit { tools.find(access: model.access) }
-                Toggle("Whole disk", isOn: $tools.searchEverywhere)
-                Toggle("Hidden files too", isOn: $tools.searchHidden).help("Slower, because Spotlight leaves these out")
-                Toggle("Text inside", isOn: $tools.searchContents).disabled(tools.searchHidden)
+                Toggle("Whole disk", isOn: $tools.searchEverywhere).toggleStyle(GrainTick())
+                Toggle("Hidden files too", isOn: $tools.searchHidden).toggleStyle(GrainTick()).help("Slower, because Spotlight leaves these out")
+                Toggle("Text inside", isOn: $tools.searchContents).toggleStyle(GrainTick()).disabled(tools.searchHidden)
                 if tools.isSearching { ProgressView().controlSize(.small) }
                 Button(tools.isSearching ? "Stop" : "Find") { tools.find(access: model.access) }
             }

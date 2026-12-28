@@ -243,25 +243,6 @@ struct BrewPage: View {
     func stop() { task?.cancel(); task = nil; bluetoothTask?.cancel(); bluetoothTask = nil }
 }
 
-struct Sparkline: View {
-    let values: [Double]
-    let top: Double
-    let color: Color
-    var body: some View {
-        GeometryReader { space in
-            let step = space.size.width / 59, start = space.size.width - step * Double(max(values.count - 1, 0))
-            let line = Path { path in
-                for (i, value) in values.enumerated() {
-                    let point = CGPoint(x: start + step * Double(i), y: space.size.height * (1 - min(max(value / max(top, 0.0001), 0), 1)))
-                    if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
-                }
-            }
-            line.stroke(color, style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
-        }
-        .frame(height: 34).accessibilityHidden(true)
-    }
-}
-
 struct MonitorPage: View {
     @ObservedObject var model: Model
     @ObservedObject var monitor: MonitorModel
@@ -329,8 +310,8 @@ struct MonitorPage: View {
     private func card(_ title: String, _ value: String, _ detail: String, _ values: [Double], _ top: Double, _ color: Color) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title).font(.callout).foregroundStyle(.secondary)
-            Text(value).font(Theme.display(24)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-            Sparkline(values: values, top: top, color: color)
+            Text(value).font(Theme.display(30)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+            GrainChart(values: values, top: top, color: color)
             Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

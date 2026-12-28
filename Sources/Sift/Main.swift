@@ -56,6 +56,8 @@ struct SiftApp: App {
                     Button(model.isScanning ? "Stop Scanning" : "Scan This Mac") { model.isScanning ? model.cancel() : model.scan() }.keyboardShortcut("r")
                     Divider()
                     SweepButtons(model: model)
+                    Divider()
+                    Button("Choose One at a Time") { model.startDeck() }.keyboardShortcut("d")
                 }
                 CommandMenu("Go") {
                     Button("Find Anything…") { model.findText = ""; model.isFinding.toggle() }.keyboardShortcut("k")

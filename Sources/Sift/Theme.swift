@@ -12,12 +12,16 @@ enum Theme {
     /// Quieter text on petrol.
     static let soft = Color(hex: 0xA3BFBE)
 
-    static let surface = Color(light: 0xEEF2F1, dark: 0x0A181A)
-    static let raised = Color(light: 0xF9FBFA, dark: 0x11272B)
+    static let surface = Color(light: 0xEEF2F1, dark: 0x071315)
+    static let raised = Color(light: 0xF9FBFA, dark: 0x0F2327)
     /// The petrol behind the top bar, home and the lists of pages.
-    static let deep = Color(light: 0x0E3B40, dark: 0x0A2A2E)
+    static let deep = Color(light: 0x0E3B40, dark: 0x0B3035)
+    static let depth = Color(light: 0x0A2D32, dark: 0x061A1D)
     /// Behind a selected row.
     static let picked = Color(light: 0xD3E3E3, dark: 0x1B4146)
+    /// The edge of a tick or switch that is off, and of a citron one on a light page.
+    static let edge = Color(light: 0x7E9593, dark: 0x5B8286)
+    static let goEdge = Color(light: 0x8C9A20, dark: 0xD2E34C)
     static let line = Color(light: 0xCBD6D4, dark: 0x21403F)
     /// Icons, links and selected tabs.
     static let accent = Color(light: 0x14606A, dark: 0x7CC3C8)
@@ -177,112 +181,5 @@ struct TabStrip<Item: Hashable>: View {
             }
         }
         .accessibilityElement(children: .contain).accessibilityLabel("Tabs")
-    }
-}
-
-/// The disk as grains in a sieve. Every number comes from the disk and the last scan.
-struct DiskGrains: View {
-    @ObservedObject var model: Model
-    @Environment(\.accessibilityReduceMotion) private var isStill
-    static let columns = 40, rows = 10
-
-    var body: some View {
-        let used = max(model.diskTotal - model.diskFree, 0), count = Self.columns * Self.rows
-        let found = model.found
-        let unit = max(Double(model.diskTotal) / Double(count), 1)
-        let usedGrains = min(Int((Double(used) / unit).rounded()), count)
-        // Never hide a small find, and never show more than is used.
-        let foundGrains = min(found.map { $0 > 0 ? max(1, Int((Double($0) / unit).rounded())) : 0 } ?? 0, usedGrains)
-        VStack(alignment: .leading, spacing: 14) {
-            Grains(used: usedGrains, found: foundGrains, isSifting: model.isScanning && !isStill)
-                .aspectRatio(CGFloat(Self.columns) / CGFloat(Self.rows), contentMode: .fit)
-                .accessibilityElement()
-                .accessibilityLabel("Disk: \(bytes(used)) used, \(bytes(model.diskFree)) free" + (found.map { ", \(bytes($0)) found by Clean Up" } ?? ""))
-            HStack(spacing: 16) {
-                key("Used", Theme.grain)
-                if found != nil { key("Could go", Theme.citron) }
-                key("Free", nil)
-                Spacer(minLength: 0)
-                Text("One grain is about \(bytes(Int64(unit)))")
-            }
-            .font(.callout).monospacedDigit().foregroundStyle(Theme.soft).lineLimit(1)
-        }
-    }
-
-    private func key(_ name: String, _ color: Color?) -> some View {
-        HStack(spacing: 6) {
-            if let color { Circle().fill(color).frame(width: 8, height: 8) } else { Circle().strokeBorder(Theme.hole, lineWidth: 1.2).frame(width: 8, height: 8) }
-            Text(name)
-        }
-    }
-}
-
-/// The grains themselves. Core Animation moves a few whole layers, so the app draws nothing while they sift.
-private struct Grains: NSViewRepresentable {
-    let used: Int, found: Int, isSifting: Bool
-    func makeNSView(context: Context) -> GrainView { GrainView() }
-    func updateNSView(_ view: GrainView, context: Context) { view.show(used: used, found: found, isSifting: isSifting) }
-}
-
-private final class GrainView: NSView {
-    private static let groups = 6
-    private let holes = CAShapeLayer()
-    private let kept = (0..<groups).map { _ in CAShapeLayer() }, loose = (0..<groups).map { _ in CAShapeLayer() }
-    private var used = 0, found = 0, isSifting = false
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        holes.fillColor = nil; holes.lineWidth = 1.1; holes.strokeColor = NSColor(Theme.hole).cgColor
-        kept.forEach { $0.fillColor = NSColor(Theme.grain).cgColor }
-        loose.forEach { $0.fillColor = NSColor(Theme.citron).cgColor }
-        ([holes] + kept + loose).forEach { layer?.addSublayer($0) }
-    }
-    required init?(coder: NSCoder) { nil }
-    override var isFlipped: Bool { true }
-    override func layout() { super.layout(); draw() }
-    override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); draw() }
-    /// Core Animation drops its animations when a view leaves its window, as when the page changes mid-scan.
-    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window != nil, isSifting { move() } }
-
-    func show(used: Int, found: Int, isSifting: Bool) {
-        if (used, found) != (self.used, self.found) { self.used = used; self.found = found; draw() }
-        if isSifting != self.isSifting { self.isSifting = isSifting; move() }
-    }
-
-    private func draw() {
-        let step = bounds.width / CGFloat(DiskGrains.columns), r = step * 0.33, count = DiskGrains.columns * DiskGrains.rows
-        guard step > 0 else { return }
-        let empty = CGMutablePath(), pale = kept.map { _ in CGMutablePath() }, citron = loose.map { _ in CGMutablePath() }
-        for i in 0..<count {
-            let column = i / DiskGrains.rows, row = i % DiskGrains.rows
-            let dot = CGRect(x: step * (CGFloat(column) + 0.5) - r, y: step * (CGFloat(row) + 0.5) - r, width: r * 2, height: r * 2)
-            // Neighbours land in different groups, so they move apart from each other.
-            let group = (column * 2 + row * 5 + column / 3) % Self.groups
-            if i >= used { empty.addEllipse(in: dot.insetBy(dx: 0.6, dy: 0.6)) } else { (i >= used - found ? citron : pale)[group].addEllipse(in: dot) }
-        }
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        for (shape, path) in zip([holes] + kept + loose, [empty] + pale + citron) { shape.path = path; shape.contentsScale = window?.backingScaleFactor ?? 2 }
-        CATransaction.commit()
-    }
-
-    private func move() {
-        let reach = bounds.width / CGFloat(DiskGrains.columns) * 0.14
-        for (index, shape) in zip(kept.indices, kept).map({ ($0, $1) }) + zip(loose.indices, loose).map({ ($0, $1) }) {
-            for (axis, period) in [("x", 0.90), ("y", 1.05)] {
-                let path = "transform.translation.\(axis)", now = shape.presentation()?.value(forKeyPath: path) as? CGFloat ?? 0
-                if isSifting {
-                    let phase = Double(index) * (axis == "x" ? 1.7 : 2.3), sway = CAKeyframeAnimation(keyPath: path)
-                    sway.values = (0...12).map { sin(phase + Double($0) / 12 * 2 * .pi) * reach }
-                    sway.duration = period; sway.repeatCount = .infinity
-                    sway.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 24)
-                    shape.add(sway, forKey: axis)
-                } else {
-                    let rest = CABasicAnimation(keyPath: path)
-                    rest.fromValue = now; rest.toValue = 0; rest.duration = 0.8; rest.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                    shape.add(rest, forKey: axis)
-                }
-            }
-        }
     }
 }

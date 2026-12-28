@@ -6,7 +6,8 @@ let package = Package(
     platforms: [.macOS(.v14)],
     targets: [
         .target(name: "SiftCore"),
-        .executableTarget(name: "Sift", dependencies: ["SiftCore"]),
-        .executableTarget(name: "SiftChecks", dependencies: ["SiftCore"]),
+        .target(name: "SiftField", dependencies: ["SiftCore"]),
+        .executableTarget(name: "Sift", dependencies: ["SiftCore", "SiftField"]),
+        .executableTarget(name: "SiftChecks", dependencies: ["SiftCore", "SiftField"]),
     ]
 )

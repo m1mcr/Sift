@@ -64,7 +64,7 @@ struct LabelHelp: View {
                         GridRow { SafetyBadge(advice: advice); Text(advice.meaning).font(.callout) }
                     }
                 }
-                .padding(16)
+                .padding(16).foregroundStyle(.white).environment(\.colorScheme, .dark).background(Theme.ink)
             }
     }
 }
@@ -121,10 +121,11 @@ struct PickList<Footer: View>: View {
 
     var body: some View {
         let picked = sections.flatMap(\.picks).filter { model.selected.contains($0.id) }
+        let largest = sections.flatMap(\.picks).compactMap(\.size).max() ?? 0
         VStack(spacing: 0) {
             List(selection: $model.selected) {
                 ForEach(sections) { section in
-                    if section.title.isEmpty { rows(section.picks) } else { Section(section.title) { rows(section.picks) } }
+                    if section.title.isEmpty { rows(section.picks, largest) } else { Section(section.title) { rows(section.picks, largest) } }
                 }
                 footer
             }
@@ -137,8 +138,8 @@ struct PickList<Footer: View>: View {
         }
     }
 
-    private func rows(_ picks: [Pick]) -> some View {
-        ForEach(picks) { pick in PickRow(isPicked: model.selected.contains(pick.id), pick: pick, showsLock: canRemove, open: canOpen(pick) ? { open(pick) } : nil).tag(pick.id) }
+    private func rows(_ picks: [Pick], _ largest: Int64) -> some View {
+        ForEach(picks) { pick in PickRow(isPicked: model.selected.contains(pick.id), pick: pick, showsLock: canRemove, largest: largest, open: canOpen(pick) ? { open(pick) } : nil).tag(pick.id) }
     }
 
     private func canOpen(_ pick: Pick) -> Bool { pick.app == nil && pick.advice != nil && (pick.isFolder() || pick.place != nil) }
@@ -189,6 +190,8 @@ struct PickRow: View {
     let isPicked: Bool
     let pick: Pick
     let showsLock: Bool
+    /// The largest size in this list, for comparing.
+    var largest: Int64 = 0
     var open: (() -> Void)?
     var body: some View {
         let lock = showsLock ? pick.lock() : nil
@@ -200,7 +203,7 @@ struct PickRow: View {
             if let lock { Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary).help("Sift won't remove this. \(lock).").accessibilityLabel("Locked. \(lock)") }
             Spacer(minLength: 12)
             if let advice = pick.advice { SafetyBadge(advice: advice).frame(width: 124, alignment: .leading) }
-            if let size = pick.size { SizeText(size: size) }
+            if let size = pick.size { ShareDots(share: largest > 0 ? Double(size) / Double(largest) : 0); SizeText(size: size) }
             if let open, pick.isFolder() {
                 Button(action: open) { Image(systemName: "chevron.right").foregroundStyle(.secondary).frame(width: 18, height: 18).contentShape(Rectangle()) }.buttonStyle(.plain).help("Look inside").accessibilityLabel("Look inside \(pick.name)")
             } else if pick.advice != nil { Color.clear.frame(width: 18, height: 1) }
@@ -216,6 +219,15 @@ extension Pick {
         return Pick(id: path, name: name, size: size, items: items, advice: note.advice, place: place, isFolder: isFolder,
                     lock: { SafetyGuard().refusal(Explorer.normal(path)) }, notes: { [note.text + " " + note.advice.meaning] },
                     removalName: name, removalNote: note.text + " " + note.advice.meaning, groupNote: "Check the label beside each one before you continue.")
+    }
+}
+
+extension Pick {
+    static func leftover(_ item: Leftover) -> Pick {
+        // The label shows the most careful of its files. The review lists a label for each.
+        let advice = item.paths.map { Explanations.describe($0).advice }.max { Advice.allCases.firstIndex(of: $0)! < Advice.allCases.firstIndex(of: $1)! }
+        return Pick(id: item.paths[0], name: item.bundleID, size: item.size, items: item.items, advice: advice, isFolder: { DiskItem.isFolder(item.paths[0]) },
+                    notes: { item.paths.map(tidy) }, removalName: "leftovers from \(item.bundleID)", removalNote: "Only do this if you no longer use the app.", groupNote: "Only do this if you no longer use these apps.")
     }
 }
 
@@ -255,16 +267,9 @@ struct LeftoversPage: View {
         } else {
             VStack(spacing: 0) {
                 ListNote("From apps Sift can't find on this Mac. Check each one, since command-line tools use these names too.")
-                PickList(model: model, sections: [PickSection(title: "", picks: items.filter { model.matches($0.bundleID) }.map(pick))])
+                PickList(model: model, sections: [PickSection(title: "", picks: items.filter { model.matches($0.bundleID) }.map(Pick.leftover))])
             }
         }
-    }
-
-    private func pick(_ item: Leftover) -> Pick {
-        // The label shows the most careful of its files. The review lists a label for each.
-        let advice = item.paths.map { Explanations.describe($0).advice }.max { Advice.allCases.firstIndex(of: $0)! < Advice.allCases.firstIndex(of: $1)! }
-        return Pick(id: item.paths[0], name: item.bundleID, size: item.size, items: item.items, advice: advice, isFolder: { DiskItem.isFolder(item.paths[0]) },
-                    notes: { item.paths.map(tidy) }, removalName: "leftovers from \(item.bundleID)", removalNote: "Only do this if you no longer use the app.", groupNote: "Only do this if you no longer use these apps.")
     }
 }
 

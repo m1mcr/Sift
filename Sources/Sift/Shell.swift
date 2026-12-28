@@ -1,17 +1,14 @@
 import SiftCore
+import SiftField
 import SwiftUI
 
-/// The window: one petrol surface that fills the screen at home, and folds up to the top bar when a page opens.
+/// The window: one petrol surface with the disk on it as grains. Pages lay their lists over it.
 struct RootView: View {
     @ObservedObject var model: Model
     static let bar: CGFloat = 52
 
     var body: some View {
-        let isOpen = model.index == nil && !model.isHome
         ZStack(alignment: .top) {
-            Theme.surface
-            Theme.deep.frame(maxHeight: isOpen ? Self.bar : .infinity)
-            WindowHandle().frame(height: Self.bar)
             VStack(spacing: 0) {
                 TopBar(model: model).frame(height: Self.bar)
                 if !model.hasFullAccess { AccessBanner().environment(\.colorScheme, .dark).background(Theme.deep, ignoresSafeAreaEdges: []) }
@@ -21,8 +18,20 @@ struct RootView: View {
                     else { PageFrame(model: model, page: model.page).id(model.page) }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity).transition(.opacity)
-                .disabled(model.isFinding).accessibilityHidden(model.isFinding)
                 if !model.isHome, model.isScanning || model.isCheckingLanguages { ScanBar(model: model) }
+                if let landing = model.landing { LandingBar(model: model, landing: landing).id(landing.id) }
+            }
+            .disabled(model.isFinding).accessibilityHidden(model.isFinding)
+            // The grains sit behind everything, in whatever room the screen has kept for them.
+            .backgroundPreferenceValue(SlotKey.self) { slots in
+                GeometryReader { space in
+                    let spec = model.fieldSpec
+                    ZStack(alignment: .top) {
+                        LinearGradient(colors: [Theme.deep, Theme.depth], startPoint: .top, endPoint: .bottom)
+                        WindowHandle().frame(height: Self.bar)
+                        GrainField(spec: spec, area: slots[spec.shape].map { space[$0] }).accessibilityHidden(true)
+                    }
+                }
             }
             if model.isFinding { FindBox(model: model).transition(.opacity) }
         }
@@ -118,40 +127,86 @@ struct ScanBar: View {
 
 struct HomePage: View {
     @ObservedObject var model: Model
+    @FocusState private var isFocused: Bool
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Spacer(minLength: 12)
-            Text(headline).font(Theme.display(46)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.5).accessibilityAddTraits(.isHeader)
-            Text(model.isScanning ? "Looking through your Mac. Nothing changes while Sift looks." : "\(bytes(model.diskFree)) free of \(bytes(model.diskTotal))")
-                .font(.title3).monospacedDigit().foregroundStyle(Theme.soft).padding(.top, 6)
-            HStack(spacing: 10) {
-                if model.isScanning { Button("Stop") { model.cancel() }.buttonStyle(.quiet).help("Stop and keep the previous results") }
-                else if model.found == nil { Button("Scan this Mac") { model.scan() }.buttonStyle(.main).lit(model.spot == "scan") }
-                else {
-                    Button("Review") { model.open(.cleanup) }.buttonStyle(.main).help("Open Clean Up and choose what goes")
-                    Button("Scan Again") { model.scan() }.buttonStyle(.quiet).lit(model.spot == "scan")
+        GeometryReader { space in
+            VStack(alignment: .leading, spacing: 0) {
+                Text(headline).font(Theme.display(min(space.size.height * 0.15, 88))).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.4).accessibilityAddTraits(.isHeader)
+                HStack(spacing: 10) {
+                    if model.isScanning { Button("Stop") { model.cancel() }.buttonStyle(.quiet).help("Stop and keep the previous results") }
+                    else if model.found == nil { Button("Scan this Mac") { model.scan() }.buttonStyle(.main).lit(model.spot == "scan") }
+                    else {
+                        Button("Review") { model.open(.cleanup) }.buttonStyle(.main).help("Open Clean Up and choose what goes")
+                        Button("Scan Again") { model.scan() }.buttonStyle(.quiet).lit(model.spot == "scan")
+                    }
+                    Text(caption).monospacedDigit().foregroundStyle(Theme.soft).lineLimit(1).truncationMode(.middle).padding(.leading, 6)
+                    Spacer(minLength: 12)
+                    Group {
+                        Button(model.isPreparingSweep ? "Checking…" : "Quick Sweep…") { model.sweep(full: false) }.lit(model.spot == "quick")
+                            .help("Caches and logs. Good for every week or so. You review the list first.")
+                        Button("Full Sweep…") { model.sweep(full: true) }.lit(model.spot == "full")
+                            .help("Adds developer downloads, idle projects' build files and unused languages. You review the list first.")
+                    }
+                    .buttonStyle(.quiet).disabled(model.isPreparingSweep || model.isRemoving)
                 }
-                Spacer(minLength: 12)
-                Group {
-                    Button(model.isPreparingSweep ? "Checking…" : "Quick Sweep…") { model.sweep(full: false) }.lit(model.spot == "quick")
-                        .help("Caches and logs. Good for every week or so. You review the list first.")
-                    Button("Full Sweep…") { model.sweep(full: true) }.lit(model.spot == "full")
-                        .help("Adds developer downloads, idle projects' build files and unused languages. You review the list first.")
-                }
-                .buttonStyle(.quiet).disabled(model.isPreparingSweep || model.isRemoving)
+                .controlSize(.large).padding(.top, 8)
+                field.padding(.top, 22)
             }
-            .controlSize(.large).padding(.top, 20)
-            Spacer(minLength: 24)
-            DiskGrains(model: model)
+            .padding(.horizontal, 32).padding(.top, 14).padding(.bottom, 20)
         }
-        .padding(.horizontal, 40).padding(.bottom, 28).frame(maxWidth: 1100).frame(maxWidth: .infinity)
         .environment(\.colorScheme, .dark)
+    }
+
+    /// The names under each cluster. Each one opens its page, by pointer or by arrow keys and Return.
+    private var field: some View {
+        GeometryReader { space in
+            let groups = model.diskGroups, layout = FieldLayout.clusters(groups.map(\.count), in: space.size)
+            ZStack(alignment: .topLeading) {
+                Color.clear.grainSlot(.clusters)
+                ForEach(Array(zip(groups, layout.clusters)), id: \.0.id) { group, cluster in
+                    let kind = ShareKind(rawValue: group.id), isOn = model.hovered == group.id
+                    Button { if let page = kind?.page { model.open(page) } } label: {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Spacer(minLength: 0)
+                            Text(group.name).font(.callout.weight(isOn ? .semibold : .regular)).foregroundStyle(isOn ? .white : Theme.soft)
+                            Text(bytes(group.size)).font(Theme.display(15)).foregroundStyle(group.tone == .go ? Theme.citron : .white).monospacedDigit()
+                        }
+                        .lineLimit(1).minimumScaleFactor(0.75).frame(width: cluster.slot.width, height: cluster.slot.height, alignment: .bottomLeading).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).offset(x: cluster.slot.minX)
+                    .onHover { model.point(at: group.id, $0) }
+                    .help(kind?.meaning ?? "")
+                    .accessibilityLabel("\(group.name), \(bytes(group.size)). \(kind?.meaning ?? "")").accessibilityHint(kind?.page.map { "Opens \($0.rawValue)" } ?? "")
+                }
+            }
+        }
+        .focusable().focused($isFocused).focusEffectDisabled()
+        .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+            let ids = model.diskGroups.map(\.id), now = ids.firstIndex { $0 == model.hovered }
+            guard !ids.isEmpty else { return .ignored }
+            model.hovered = ids[press.key == .rightArrow ? min((now ?? -1) + 1, ids.count - 1) : max((now ?? ids.count) - 1, 0)]
+            return .handled
+        }
+        .onKeyPress(.return) {
+            guard let page = model.hovered.flatMap(ShareKind.init(rawValue:))?.page else { return .ignored }
+            model.open(page); return .handled
+        }
+        // Once the page before this one has let go of the keyboard.
+        .task { isFocused = true }
+        .accessibilityElement(children: .contain).accessibilityLabel("Your disk")
     }
 
     private var headline: String {
         if model.isScanning { return "Sifting…" }
         guard let found = model.found else { return "See what can go" }
         return found == 0 ? "Nothing to clear" : "\(bytes(found)) could go"
+    }
+
+    private var caption: String {
+        if model.isScanning { return "Nothing changes while Sift looks" }
+        if let kind = model.hovered.flatMap(ShareKind.init(rawValue:)) { return kind.meaning }
+        return "\(bytes(model.diskFree)) free. One grain is about \(bytes(model.diskTotal / Int64(FieldSpec.grains)))"
     }
 }
 
@@ -168,25 +223,34 @@ struct IndexPage: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(area.pages.enumerated()), id: \.element) { spot, page in
-                    let isOn = spot == model.cursor
-                    Button { model.open(page) } label: {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(page.rawValue).font(Theme.display(32)).foregroundStyle(isOn ? .white : Theme.soft).lineLimit(1).minimumScaleFactor(0.6)
-                            Spacer(minLength: 20)
-                            Text(figure(page)).font(.title3).monospacedDigit().foregroundStyle(isOn ? Theme.grain : Theme.soft).lineLimit(1)
+        GeometryReader { space in
+            let size = min(max((space.size.height - 40) / CGFloat(area.pages.count) * 0.52, 26), 50)
+            ZStack(alignment: .topLeading) {
+                // Beside the names, never behind them.
+                Color.clear.frame(width: space.size.height - 24, height: space.size.height - 24).grainSlot(.disc)
+                    .offset(x: max(space.size.width * 0.58, space.size.width - space.size.height), y: 8)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(area.pages.enumerated()), id: \.element) { spot, page in
+                            let isOn = spot == model.cursor
+                            Button { model.open(page) } label: {
+                                HStack(alignment: .firstTextBaseline, spacing: 18) {
+                                    Text(page.rawValue).font(Theme.display(size)).foregroundStyle(isOn ? .white : Theme.soft).fixedSize()
+                                    Text(figure(page)).font(.title3).monospacedDigit().foregroundStyle(isOn ? Theme.grain : Theme.soft).lineLimit(1).fixedSize()
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.vertical, size * 0.2).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain).onHover { if $0 { model.cursor = spot } }
+                            .accessibilityLabel(page.rawValue + (figure(page).isEmpty ? "" : ", " + figure(page)))
                         }
-                        .padding(.vertical, 12).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).onHover { if $0 { model.cursor = spot } }
-                    .accessibilityLabel(page.rawValue + (figure(page).isEmpty ? "" : ", " + figure(page)))
+                    .padding(.horizontal, 32).padding(.vertical, 18)
                 }
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .padding(.horizontal, 40).padding(.vertical, 28).frame(maxWidth: 1100).frame(maxWidth: .infinity)
         }
-        .scrollBounceBehavior(.basedOnSize)
+        .clipped()
         .focusable().focused($isFocused).focusEffectDisabled()
         .onMoveCommand { way in
             if way == .down { model.cursor = min(model.cursor + 1, area.pages.count - 1) }
@@ -237,26 +301,35 @@ struct PageFrame: View {
     @FocusState private var isFiltering: Bool
 
     var body: some View {
+        let isTight = (NSApp.keyWindow ?? NSApp.windows.first { $0.isVisible })?.frame.height ?? 680 < 620
         VStack(alignment: .leading, spacing: 0) {
-            Button { model.back() } label: {
-                HStack(spacing: 5) { Image(systemName: "chevron.left").font(.caption.weight(.semibold)); Text(model.backTitle ?? "Home") }
-                    .foregroundStyle(Theme.accent).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).help("Back (Esc)").accessibilityLabel("Back to \(model.backTitle ?? "Home")").padding(.horizontal, 24).padding(.top, 14)
-            HStack(alignment: .firstTextBaseline, spacing: 14) {
-                Text(page.rawValue).font(Theme.display(30)).lineLimit(1).minimumScaleFactor(0.6).accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                if page.showsLabels { LabelHelp(model: model) }
-                if page.usesScan, model.bloat != nil, !model.isScanning {
-                    Button { model.scan() } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.borderless)
-                        .help("Scan again. Scanning changes nothing.").accessibilityLabel("Scan again")
+            VStack(alignment: .leading, spacing: 0) {
+                Button { model.back() } label: {
+                    HStack(spacing: 5) { Image(systemName: "chevron.left").font(.caption.weight(.semibold)); Text(model.backTitle ?? "Home") }
+                        .foregroundStyle(Theme.soft).contentShape(Rectangle())
                 }
-                if page.canFilter {
-                    TextField("Filter", text: $model.search, prompt: Text("Filter by name")).labelsHidden().textFieldStyle(.roundedBorder).frame(width: 170).focused($isFiltering)
-                        .background { Button("") { isFiltering = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true) }
+                .buttonStyle(.plain).help("Back (Esc)").accessibilityLabel("Back to \(model.backTitle ?? "Home")").padding(.top, 6)
+                HStack(alignment: .firstTextBaseline, spacing: 14) {
+                    Text(page.rawValue).font(Theme.display(isTight ? 34 : 44)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.5).accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    if page.showsLabels { LabelHelp(model: model) }
+                    if model.deck != nil { Button("Full List") { model.deck = nil } }
+                    else if model.canStartDeck { Button("One at a Time") { model.startDeck() }.help("Go through this list one thing at a time. Nothing is removed until you review it.") }
+                    if page.usesScan, model.bloat != nil, !model.isScanning {
+                        Button { model.scan() } label: { Image(systemName: "arrow.clockwise") }
+                            .help("Scan again. Scanning changes nothing.").accessibilityLabel("Scan again")
+                    }
+                    if page.canFilter, model.deck == nil {
+                        TextField("Filter", text: $model.search, prompt: Text("Filter by name")).labelsHidden().textFieldStyle(.roundedBorder).frame(width: 160).focused($isFiltering)
+                            .background { Button("") { isFiltering = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true) }
+                    }
                 }
+                .buttonStyle(.quiet)
+                if page.share != nil || page == .explorer { PageStrip(model: model, height: isTight ? 34 : 44).padding(.top, isTight ? 4 : 8) }
+                else { Color.clear.frame(height: 6).grainSlot(.line).padding(.top, 8) }
             }
-            .padding(.horizontal, 24).padding(.top, 2).padding(.bottom, 14)
+            .padding(.horizontal, 24).padding(.bottom, 14).environment(\.colorScheme, .dark)
+            VStack(spacing: 0) {
             ScrollViewReader { reader in
                 content.frame(maxWidth: .infinity, maxHeight: .infinity)
                     .task(id: model.spot) {
@@ -265,10 +338,17 @@ struct PageFrame: View {
                         reader.scrollTo(spot, anchor: .center)
                     }
             }
+            }
+            .padding(.top, model.deck == nil ? 14 : 0)
+            .background { if model.deck == nil { Theme.surface } }
         }
     }
 
     @ViewBuilder private var content: some View {
+        if let deck = model.deck { DeckView(model: model, deck: deck) } else { list }
+    }
+
+    @ViewBuilder private var list: some View {
         switch page {
         case .overview: EmptyView()
         case .languages: LanguagesPage(model: model)
@@ -298,5 +378,38 @@ struct PageFrame: View {
                 }
             }
         }
+    }
+}
+
+/// The strip in a page's heading: this page's part of the disk, or the open folder divided up. Every part can be clicked.
+private struct PageStrip: View {
+    @ObservedObject var model: Model
+    let height: CGFloat
+    var body: some View {
+        let isFolder = model.page == .explorer, groups = isFolder ? model.folderGroups : model.diskGroups
+        let named = groups.first { $0.id == model.hovered } ?? groups.first { $0.id == model.page.share?.rawValue }
+        VStack(alignment: .leading, spacing: 5) {
+            GeometryReader { space in
+                let layout = FieldLayout.strip(groups.map(\.count), in: space.size, rows: 5)
+                ZStack(alignment: .topLeading) {
+                    Color.clear.grainSlot(.strip)
+                    ForEach(Array(zip(groups, layout.segments)), id: \.0.id) { group, part in
+                        Button { open(group) } label: { Color.clear.frame(width: max(part.width, 8), height: space.size.height).contentShape(Rectangle()) }
+                            .buttonStyle(.plain).offset(x: part.x)
+                            .onHover { model.point(at: group.id, $0) }
+                            .accessibilityLabel("\(group.name), \(bytes(group.size))")
+                    }
+                }
+            }
+            .frame(height: height)
+            Text(named.map { "\($0.name): \(bytes($0.size))" + (isFolder ? "" : ". " + (ShareKind(rawValue: $0.id)?.meaning ?? "")) } ?? (isFolder ? "Point at a part to see what it is. Click a folder to go in." : "Your whole disk"))
+                .font(.callout).monospacedDigit().foregroundStyle(Theme.soft).lineLimit(1).truncationMode(.middle)
+        }
+        .accessibilityElement(children: .contain).accessibilityLabel(isFolder ? "This folder, divided by size" : "This page's part of the disk")
+    }
+
+    private func open(_ group: FieldSpec.Group) {
+        if model.page == .explorer { if DiskItem.isFolder(group.id) { model.browse(group.id) } else if group.id.hasPrefix("/") { model.selected = [group.id] } }
+        else if let page = ShareKind(rawValue: group.id)?.page { model.open(page) }
     }
 }

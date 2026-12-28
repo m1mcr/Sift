@@ -15,12 +15,18 @@ macOS may ask you to turn on Full Disk Access again after a rebuild.
 
 ## Finding your way
 
-Home shows the disk as grains: used, free, and what Clean Up found. Everything else is in three places: Clear, Look and Tune. History is behind the clock button.
+Home shows the disk as 500 grains, in groups that never count the same bytes twice. Click a group to open its page, and its grains follow into the heading. Everything else is in three places: Clear, Look and Tune. History is behind the clock button.
 
+Clean Up, Leftovers and Duplicates can also be gone through one at a time (Command-D). Keep and Let go only record a choice. Nothing moves until the usual review is confirmed.
+
+- `Sources/SiftField`: the arithmetic behind the grains and the one-at-a-time choices, with no interface, so the checks cover it
+- `Field.swift`: draws and moves the grains. The drop into the Trash is only shown for files that really moved.
+- `Deck.swift`: one at a time
+- `Grains.swift`: ticks, switches, shares and the Live Monitor charts
 - `Shell.swift`: the window, Home, the lists of pages and each page's heading
 - `FindBox.swift`: the search box (Command-K). It opens pages, settings and jobs, and never runs them.
 - `Views.swift`: the shared list. Selecting rows brings up one bar with the total, any warnings and the actions.
-- `Theme.swift`: colours, type and the grains
+- `Theme.swift`: colours, type and buttons
 
 ## Signing
 
