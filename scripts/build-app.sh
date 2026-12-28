@@ -1,9 +1,9 @@
 #!/bin/zsh
-# Builds dist/Sift.app. Needs only the Xcode Command Line Tools.
+# Builds dist.noindex/Sift.app. Needs only the Xcode Command Line Tools.
 set -euo pipefail
 cd "${0:A:h}/.."
 swift build -c release --product Sift
-app=dist/Sift.app
+app=dist.noindex/Sift.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Library/LaunchAgents" .build/Sift.iconset
 cp "$(swift build -c release --show-bin-path)/Sift" "$app/Contents/MacOS/Sift"

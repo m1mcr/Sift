@@ -6,10 +6,10 @@ Scanning changes nothing. Removals go to the Trash after you confirm, and Histor
 
 Every removal passes `SafetyGuard` in `Sources/SiftCore/Removal.swift`.
 
-- Build the app: `./scripts/build-app.sh`, which creates `dist/Sift.app`
+- Build the app: `./scripts/build-app.sh`, which creates `dist.noindex/Sift.app`. Spotlight skips a folder with that ending, so only the installed copy shows up in a search
 - Run the checks: `swift run SiftChecks`
 - Measure speed and power use: `./scripts/measure.sh` (add a number of idle seconds). It runs a separate test copy with made-up data in an empty home folder, and needs its window in view
-- Print results in the terminal: `dist/Sift.app/Contents/MacOS/Sift --report` (add `--limited` to skip protected folders)
+- Print results in the terminal: `dist.noindex/Sift.app/Contents/MacOS/Sift --report` (add `--limited` to skip protected folders)
 
 Without Full Disk Access, Sift skips protected folders and says so. The app is signed locally, so
 macOS may ask you to turn on Full Disk Access again after a rebuild.
