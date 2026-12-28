@@ -8,6 +8,7 @@ Every removal passes `SafetyGuard` in `Sources/SiftCore/Removal.swift`.
 
 - Build the app: `./scripts/build-app.sh`, which creates `dist/Sift.app`
 - Run the checks: `swift run SiftChecks`
+- Measure speed and power use: `./scripts/measure.sh` (add a number of idle seconds). It runs a separate test copy with made-up data in an empty home folder, and needs its window in view
 - Print results in the terminal: `dist/Sift.app/Contents/MacOS/Sift --report` (add `--limited` to skip protected folders)
 
 Without Full Disk Access, Sift skips protected folders and says so. The app is signed locally, so
@@ -15,7 +16,9 @@ macOS may ask you to turn on Full Disk Access again after a rebuild.
 
 ## Finding your way
 
-Home shows the whole disk as grains, in groups that never count the same bytes twice. Click, scroll or pinch to travel into a group, a folder and a single file. The scale of one grain is always stated. Shift-drag gathers things into your hand.
+Sift opens on what it found last time, with its date, and then looks again quietly. Saved results are only for looking at: every review waits for a new scan of the real files. They stay on this Mac, in `~/Library/Application Support/Sift`, readable only by your account. History > Saved Results clears them or stops them being kept.
+
+The same grains draw everything. On Home they spell how much could go, with the whole disk as a strip below. One step in, they are the disk itself. Click, scroll or pinch to travel into a group, a folder and a single file. The scale of one grain is stated. Shift-drag gathers things into your hand.
 
 Choose What Goes (Command-E) is a sieve you set by size, age, label and kind. What falls through is only a proposal, and nothing moves until the usual review is confirmed. macOS and locked items never pass, an unknown age is held, and anything you keep by hand stays even when an app that passes would have taken it along.
 
@@ -25,10 +28,18 @@ Everything else is in three places: Clear, Look and Tune. History is behind the 
 
 Clean Up, Leftovers and Duplicates can also be gone through one at a time (Command-D). Keep and Let go only record a choice. Nothing moves until the usual review is confirmed.
 
+"Is This Safe?" (Command-J) puts a question about what you chose to Claude, Gemini, ChatGPT or a web search, in your own browser. You see the exact text first and can change it. Sift sends nothing itself, leaves out your account name, never includes what is inside a file, and leaves out the names of your own files unless you add them. Gemini can't be opened with a question filled in, so there you paste it.
+
 - `Sources/SiftField`: the arithmetic behind the grains and the one-at-a-time choices, with no interface, so the checks cover it
-- `Mesh.swift` and `World.swift` in `SiftField`: what may pass, and where every place sits
-- `WorldView.swift`: draws the grains with Metal. The shader is compiled when the app opens, so the Command Line Tools are enough to build it. It draws nothing once things are still.
+- `Mesh.swift`, `World.swift` and `Surface.swift` in `SiftField`: what may pass, and where every place sits
+- `Question.swift` in `SiftField`: the text and links behind "Is This Safe?", and what is left out of them
+- `Saved.swift` in `SiftCore`: the last scan, kept whole or not at all
+- `Stage.swift`: draws the grains with Metal on a thread of its own. The shader is compiled when the app opens, so the Command Line Tools are enough to build it. It draws nothing once things are still or out of sight.
+- `Letters.swift`: names on the grains, and figures made of them
+- `StageView.swift`: joins the drawing to the window, the pointer and the trackpad
 - `World.swift` and `WorldHome.swift`: moving through the disk, picking things up, and the sieve
+- `Fresh.swift`: opening to the last results, looking again, and what changed
+- `Ask.swift`: the sheet that shows the question
 - `Field.swift`: the grains of the plain view. The drop into the Trash is only shown for files that really moved.
 - `Deck.swift`: one at a time
 - `Grains.swift`: ticks, switches, shares and the Live Monitor charts
