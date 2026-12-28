@@ -348,14 +348,14 @@ final class Stage: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
     // MARK: A frame
 
     /// For the speed script: when each frame reached the screen, and the time it took here and on the graphics chip.
-    struct Reading: Sendable { let shown: Double, asked: Double, work: Double, chip: Double }
+    struct Reading: Sendable { let shown: Double, asked: Double, work: Double, chip: Double; let starts: Bool }
     private var meter: (@Sendable (Reading) -> Void)?
     func measure(_ meter: (@Sendable (Reading) -> Void)?) { post { [self] in self.meter = meter } }
     /// Frames drawn since the start.
     private(set) var frames = 0
 
     func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
-        let now = CACurrentMediaTime(), dt = last > 0 ? min(max(now - last, 1 / 240), 1 / 20) : 1 / Double(rate)
+        let now = CACurrentMediaTime(), starts = last == 0, dt = last > 0 ? min(max(now - last, 1 / 240), 1 / 20) : 1 / Double(rate)
         last = now
         glide(dt, now)
         let moves = aim != nil || now < until || isSifting && !isStill || letters.isFading
@@ -370,7 +370,7 @@ final class Stage: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
         if let meter {
             let chip = Chip()
             commands.addCompletedHandler { chip.time = $0.gpuEndTime - $0.gpuStartTime }
-            drawable.addPresentedHandler { shown in let at = shown.presentedTime; DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { meter(Reading(shown: at, asked: now, work: work, chip: chip.time)) } }
+            drawable.addPresentedHandler { shown in let at = shown.presentedTime; DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { meter(Reading(shown: at, asked: now, work: work, chip: chip.time, starts: starts)) } }
         }
         commands.addCompletedHandler { [weak self] done in let isBad = done.status == .error; self?.post { self?.finished(isBad) } }
         commands.present(drawable); commands.commit()
