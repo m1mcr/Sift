@@ -292,6 +292,11 @@ struct IndexPage: View {
         }
     }
 
+    private var growthFigure: String {
+        let count = model.grewDays.count
+        return count > 1 ? "\(count) days saved" : count == 1 ? "1 day saved" : "No days saved yet"
+    }
+
     /// One figure for each page, from what Sift already knows. Nothing is measured just to fill this in.
     private func figure(_ page: Page) -> String {
         switch page {
@@ -310,6 +315,7 @@ struct IndexPage: View {
         case .explorer: return bytes(max(model.diskTotal - model.diskFree, 0))
         case .find: return model.tools.results.map { "\($0.count) found" } ?? ""
         case .hidden: return model.hidden.map { bytes($0.total) } ?? "Not scanned"
+        case .grew: return growthFigure
         case .monitor: return "Live"
         case .info: return "macOS \(ProcessInfo.processInfo.operatingSystemVersion.majorVersion).\(ProcessInfo.processInfo.operatingSystemVersion.minorVersion)"
         case .maintenance: return "\(MaintenanceTask.allCases.filter(\.isAvailable).count) jobs"
@@ -352,7 +358,7 @@ struct PageFrame: View {
                         Button { model.scan() } label: { Image(systemName: "arrow.clockwise") }
                             .help("Scan again. Scanning changes nothing.").accessibilityLabel("Scan again")
                     }
-                    if page.canFilter, model.deck == nil {
+                    if page.canFilter, model.deck == nil, page != .grew || model.growth != nil {
                         TextField("Filter", text: $model.search, prompt: Text("Filter by name")).labelsHidden().textFieldStyle(.roundedBorder).frame(width: 160).focused($isFiltering)
                             .background { Button("") { isFiltering = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true) }
                     }
@@ -392,6 +398,7 @@ struct PageFrame: View {
         case .maintenance: MaintenancePage(model: model)
         case .settings: SettingsPage(model: model, tools: model.tools)
         case .brew: BrewPage(model: model, brew: model.brew)
+        case .grew: GrewPage(model: model)
         case .monitor: MonitorPage(model: model, monitor: model.monitor)
         case .find: FindPage(model: model, tools: model.tools)
         case .tools: FileToolsPage(tools: model.tools, model: model)
@@ -459,7 +466,7 @@ private struct WorldPane: View {
             Color.clear.grainSlot(.world)
             Group {
                 if let place = world.pointed { Text(place.name).fontWeight(.semibold).foregroundStyle(.white) + Text("  " + bytes(place.size)).foregroundStyle(Theme.soft) }
-                else { Text(model.page == .history ? "Newest on top. Rings are still in the Trash." : "One grain is about \(bytes(world.grain))" + (model.page == .monitor ? " of memory" : "")).foregroundStyle(Theme.soft) }
+                else { Text(model.page == .grew ? "Solid grains grew. Rings shrank." : model.page == .history ? "Newest on top. Rings are still in the Trash." : "One grain is about \(bytes(world.grain))" + (model.page == .monitor ? " of memory" : "")).foregroundStyle(Theme.soft) }
             }
             .font(.callout).monospacedDigit().lineLimit(1).truncationMode(.middle)
         }

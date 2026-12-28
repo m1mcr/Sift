@@ -5,7 +5,7 @@ import SwiftUI
 
 enum Page: String, CaseIterable, Identifiable {
     case overview = "Overview", cleanup = "Clean Up", languages = "Languages", apps = "Apps", leftovers = "Leftovers"
-    case explorer = "Folder Sizes", duplicates = "Duplicates", hidden = "Hidden Files"
+    case grew = "What Grew", explorer = "Folder Sizes", duplicates = "Duplicates", hidden = "Hidden Files"
     case background = "Background Items", maintenance = "Maintenance", settings = "Mac Settings", find = "Find", tools = "File Tools", info = "System Info", brew = "Homebrew", monitor = "Live Monitor", history = "History"
     var id: String { rawValue }
     var area: Area? { Area.allCases.first { $0.pages.contains(self) } }
@@ -22,7 +22,7 @@ enum Area: String, CaseIterable, Identifiable {
     var pages: [Page] {
         switch self {
         case .clear: [.cleanup, .apps, .leftovers, .duplicates, .languages, .background]
-        case .look: [.explorer, .find, .hidden, .monitor, .info]
+        case .look: [.grew, .explorer, .find, .hidden, .monitor, .info]
         case .tune: [.maintenance, .settings, .brew, .tools]
         }
     }
@@ -83,6 +83,11 @@ struct Notice: Identifiable {
     /// Looking again behind results that are already on screen.
     @Published var isQuiet = false
     @Published var pastScans: [PastScan] = []
+    /// The days picked on What Grew, and which half of the answer is showing.
+    @Published var grewFrom: Date?
+    @Published var grewTo: Date?
+    @Published var grewFamily = Growth.Family.app
+    var grewKnown: (key: String, growth: Growth?)?
     @Published var change: (since: Date, free: Int64, grew: [Change])?
     /// A review that waits for a new scan.
     @Published var waiting: (() -> Void)?

@@ -141,17 +141,14 @@ private struct AnswerView: View {
                     }
                     .buttonStyle(.quiet).lineLimit(1).accessibilityLabel(one.isNew ? "\(one.name) is new, \(bytes(one.by))" : "\(one.name) grew by \(bytes(one.by))")
                 }
-                if change.grew.count > 3 { Text("and \(change.grew.count - 3) more").foregroundStyle(Theme.soft).fixedSize() }
+                if change.grew.count > 3 { Button("and \(change.grew.count - 3) more") { model.open(.grew) }.buttonStyle(.quiet).fixedSize().help("Compare any two saved days") }
             }
             .monospacedDigit().accessibilityElement(children: .contain).accessibilityLabel("What grew, starting with \(first.name)")
         } else if let change = model.change {
             Text("Nothing grew by much since \(change.since.formatted(.dateTime.day().month(.wide))).").foregroundStyle(Theme.soft)
         }
     }
-    private func open(_ change: Change) {
-        if change.id.hasPrefix("clean:") { let kind = String(change.id.dropFirst(6)); if let group = CleanCategory(rawValue: kind)?.group { model.openGroups.insert(group.rawValue) }; model.open(.cleanup, spot: kind) }
-        else { let id = String(change.id.dropFirst(4)), app = model.bloat?.apps.first { ($0.bundleID ?? $0.path) == id }; model.open(.apps, spot: app?.path); if let app { model.selected = [app.path] } }
-    }
+    private func open(_ change: Change) { model.openGrew(change.id) }
 
     private var actions: some View {
         HStack(spacing: 10) {
