@@ -236,6 +236,7 @@ struct IndexPage: View {
         case .find: return model.tools.results.map { "\($0.count) found" } ?? ""
         case .hidden: return model.hidden.map { bytes($0.total) } ?? "Not scanned"
         case .grew: return growthFigure
+        case .similar: return model.similar.map { "\($0.count) \($0.count == 1 ? "group" : "groups")" } ?? ""
         case .cloud: return model.cloudFiles.map { bytes($0.reduce(0) { $0 + $1.size }) } ?? ""
         case .system: return model.systemData.map { bytes($0.parts.filter { $0.keeper != .you }.compactMap(\.size).reduce(0, +)) } ?? "Not measured"
         case .monitor: return "Live"
@@ -280,7 +281,7 @@ struct PageFrame: View {
                         Button { model.scan() } label: { Image(systemName: "arrow.clockwise") }
                             .help("Scan again. Scanning changes nothing.").accessibilityLabel("Scan again")
                     }
-                    if page.canFilter, model.deck == nil, page != .grew || model.growth != nil, page != .system || model.systemData != nil, page != .cloud || model.cloudFiles?.isEmpty == false {
+                    if page.canFilter, model.deck == nil, page != .grew || model.growth != nil, page != .system || model.systemData != nil, page != .similar || model.similar?.isEmpty == false, page != .cloud || model.cloudFiles?.isEmpty == false {
                         TextField("Filter", text: $model.search, prompt: Text("Filter by name")).labelsHidden().textFieldStyle(.roundedBorder).frame(width: 160).focused($isFiltering)
                             .background { Button("") { isFiltering = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true) }
                     }
@@ -322,6 +323,7 @@ struct PageFrame: View {
         case .grew: GrewPage(model: model)
         case .system: SystemDataPage(model: model)
         case .cloud: CloudPage(model: model)
+        case .similar: SimilarPage(model: model)
         case .monitor: MonitorPage(model: model, monitor: model.monitor)
         case .find: FindPage(model: model, tools: model.tools)
         case .tools: FileToolsPage(tools: model.tools, model: model)

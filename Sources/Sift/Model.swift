@@ -5,7 +5,7 @@ import SwiftUI
 
 enum Page: String, CaseIterable, Identifiable {
     case overview = "Overview", cleanup = "Clean Up", languages = "Languages", apps = "Apps", leftovers = "Leftovers"
-    case grew = "What Grew", system = "System Data", explorer = "Folder Sizes", duplicates = "Duplicates", cloud = "iCloud Copies", hidden = "Hidden Files"
+    case grew = "What Grew", system = "System Data", explorer = "Folder Sizes", duplicates = "Duplicates", similar = "Similar Photos", cloud = "iCloud Copies", hidden = "Hidden Files"
     case background = "Background Items", maintenance = "Maintenance", settings = "Mac Settings", find = "Find", tools = "File Tools", info = "System Info", brew = "Homebrew", monitor = "Live Monitor", history = "History"
     var id: String { rawValue }
     var area: Area? { Area.allCases.first { $0.pages.contains(self) } }
@@ -21,7 +21,7 @@ enum Area: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var pages: [Page] {
         switch self {
-        case .clear: [.cleanup, .apps, .leftovers, .duplicates, .cloud, .languages, .background]
+        case .clear: [.cleanup, .apps, .leftovers, .duplicates, .similar, .cloud, .languages, .background]
         case .look: [.grew, .explorer, .system, .find, .hidden, .monitor, .info]
         case .tune: [.maintenance, .settings, .brew, .tools]
         }
@@ -66,6 +66,14 @@ struct Notice: Identifiable {
     @Published var hovered: String?
     @Published var isSettingWarning = false
     let space = SpaceModel()
+    /// Pictures that look alike, in the folder last picked. Nothing is kept once Sift closes.
+    @Published var similar: [SimilarPhotos.Group]?
+    @Published var similarChosen: Set<String> = []
+    @Published var photoFolder: String?
+    @Published var isMatching = false
+    @Published var matching = SimilarPhotos.Progress()
+    let photosKnown = PhotosKnown()
+    var matchTask: Task<Void, Never>?
     /// Files that are safely in iCloud and also here. Looked for when asked.
     @Published var cloudFiles: [CloudCopies.Found]?
     @Published var isReadingCloud = false
@@ -400,7 +408,7 @@ struct Notice: Identifiable {
         let items = picked.filter { blocked[$0.path] == nil }
         let refusedOpen = picked.compactMap { item in blocked[item.path].map { (path: item.path, reason: $0) } }
         let apps = current.languages.filter { requestChosen.contains("languages:" + $0.path) && canClean($0) }
-        let groups = duplicates ?? []
+        let groups = duplicates ?? [], alike = similar ?? []
         request = nil
         landing = nil
         isRemoving = true
@@ -409,8 +417,10 @@ struct Notice: Identifiable {
                 // Anything listed as a duplicate is compared again right before it moves.
                 let copies = Set(groups.flatMap(\.paths)).intersection(items.map(\.path))
                 let (safe, refused) = DuplicateFinder.confirm(copies, in: groups)
-                var result = Remover.trash(items.filter { !copies.contains($0.path) } + safe)
-                result.failed += refused + refusedOpen
+                // And at least one picture of a group has to be staying.
+                let pictures = Set(alike.flatMap { $0.photos.map(\.path) }).intersection(items.map(\.path)).subtracting(copies), (sure, unsure) = SimilarPhotos.confirm(pictures, in: alike)
+                var result = Remover.trash(items.filter { !copies.contains($0.path) && !pictures.contains($0.path) } + safe + sure)
+                result.failed += refused + unsure + refusedOpen
                 var records: [TrashRecord] = []
                 for app in apps {
                     let (record, problem) = LanguageCleaner.clean(app)
@@ -474,6 +484,8 @@ struct Notice: Identifiable {
             return group.paths.count > 1 ? group : nil
         }
         duplicateChosen.subtract(gone)
+        similar = similar?.compactMap { group in var group = group; group.photos.removeAll { gone.contains($0.path) }; return group.photos.count > 1 ? group : nil }
+        similarChosen.subtract(gone)
         selected.subtract(gone)
         entries.removeAll { gone.contains($0.path) }
         measured = [:]; worldIsOld = true

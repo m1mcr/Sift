@@ -27,6 +27,8 @@ extension Model {
     private func subject(_ item: BackgroundItem) -> Question.Subject {
         Question.Subject(name: item.label, kind: "Background item", owner: item.program.map { ($0 as NSString).lastPathComponent }, path: item.path, advice: Explanations.describe(item.path).advice)
     }
+    /// Always as your own files, so names and folders stay out unless you put them in.
+    func askAboutPhotos() { ask(about: pickedPhotos.map { Question.Subject(name: $0.name, kind: "Photo", size: $0.size, path: $0.path, advice: .personal) }) }
     func ask(about subjects: [Question.Subject]) { if !subjects.isEmpty { asking = Asking(subjects: subjects) } }
 
     /// What is chosen right now, wherever that is, so that one key and the search box can ask about it.
@@ -42,6 +44,7 @@ extension Model {
             switch page {
             case .cleanup: askAbout((clean ?? []).filter { chosen.contains($0.id) }.compactMap { pick($0) })
             case .duplicates: askAbout(paths: (duplicates ?? []).flatMap { group in group.paths.filter(duplicateChosen.contains).map { ($0, group.size) } })
+            case .similar: askAboutPhotos()
             case .apps: askAbout((bloat?.apps ?? []).filter { selected.contains($0.path) }.map(pick))
             case .background: ask(about: (bloat?.background ?? []).filter { selected.contains($0.path) }.map(subject))
             case .leftovers: askAbout((bloat?.leftovers ?? []).map(Pick.leftover).filter { selected.contains($0.id) })

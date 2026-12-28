@@ -195,6 +195,11 @@ enum Power {
         let info = ProcessInfo.processInfo
         return info.isLowPowerModeEnabled || info.thermalState == .serious || info.thermalState == .critical || isLow
     }
+    /// Why long work should wait, or nil.
+    static var pause: String? {
+        let heat = ProcessInfo.processInfo.thermalState
+        return heat == .serious || heat == .critical ? "Waiting for your Mac to cool down" : isLow ? "Waiting, because the battery is low" : nil
+    }
     /// A fifth of the battery or less, and not plugged in. Looked up at most once a minute.
     private static var isLow: Bool {
         let now = Date()

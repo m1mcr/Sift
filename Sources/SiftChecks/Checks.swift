@@ -1007,6 +1007,7 @@ func hugeSizesDoNotOverflow() {
         judgesApps()
         rowsKeepToScale()
         lowSpaceWarnsOnce()
+        try await similarPhotosAlwaysKeepOne()
         try cloudCopiesOnlyLeaveWhenSafe()
         runningAppsAreNotCalledUnused()
         leftoverMatchingIsCautious()
@@ -1117,4 +1118,32 @@ func cloudCopiesOnlyLeaveWhenSafe() throws {
     expect(paths.allSatisfy(fm.fileExists(atPath:)))
     // Even Apple's own call refuses a file that isn't in iCloud, and the file is still there.
     let real = CloudCopies.letGo([file(paths[0])], home: home, facts: pretend); expect(real.freed.isEmpty && fm.contents(atPath: paths[0]) == data)
+}
+
+func similarPhotosAlwaysKeepOne() async throws {
+    let fm = FileManager.default, root = fm.temporaryDirectory.path + "/SiftPhotos-" + UUID().uuidString, day = Date(timeIntervalSince1970: 1_700_000_000)
+    defer { try? fm.removeItem(atPath: root) }
+    try fm.createDirectory(atPath: root + "/Mine.photoslibrary/originals", withIntermediateDirectories: true)
+    func photo(_ name: String, _ at: Float, colour: Float = 0.5, seconds: Double? = 0) -> SimilarPhotos.Photo { .init(path: root + "/" + name, size: 9, changed: day, taken: seconds.map { day.addingTimeInterval($0) }, width: 1, height: 1, look: [at, 0], colour: SIMD3(repeating: colour)) }
+    // Near ones go together, colour matters, and a chain of small steps doesn't drag a whole folder into one group.
+    let chain = (0..<12).map { photo("c\($0)", Float($0) * 0.3, seconds: Double($0) * 100) }, made = SimilarPhotos.group(chain)
+    expect(made.count == 6 && made.allSatisfy { $0.photos.count == 2 })
+    expect(SimilarPhotos.group([photo("a", 0), photo("b", 0.1, colour: 0.9)]).isEmpty); expect(SimilarPhotos.group([]).isEmpty && SimilarPhotos.group([photo("a", 0)]).isEmpty)
+    expect(SimilarPhotos.group([photo("a", 0), photo("b", 0.5, seconds: 5)]).count == 1 && SimilarPhotos.group([photo("a", 0), photo("b", 0.5, seconds: 500)]).isEmpty)
+    // A photo library is never opened, by whichever way in.
+    try fm.createSymbolicLink(atPath: root + "/link", withDestinationPath: root + "/Mine.photoslibrary/originals")
+    for path in ["/Mine.photoslibrary", "/Mine.photoslibrary/originals", "/link"] { expect(SimilarPhotos.refusal(root + path) != nil) }
+    expect(SimilarPhotos.refusal(root) == nil)
+    let noise = Data((0..<60_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+    for name in ["Mine.photoslibrary/originals/in.jpg", "broken.jpg", "note.txt", ".hidden.jpg", "x.jpg", "y.jpg", "z.jpg"] { try noise.write(to: URL(fileURLWithPath: root + "/" + name)) }
+    let files = SimilarPhotos.files(in: root, access: access); expect(Set(files.map { ($0.path as NSString).lastPathComponent }) == ["broken.jpg", "x.jpg", "y.jpg", "z.jpg"])
+    // Files that aren't really pictures are passed over.
+    let none = await SimilarPhotos.scan(root, access: access, pause: { nil }, progress: { _ in }, learned: { _ in }); expect(none?.isEmpty == true)
+    // Right before removing: one has to stay, and it has to be there and unchanged.
+    let real = files.filter { !$0.path.hasSuffix("broken.jpg") }.map { SimilarPhotos.Photo(path: $0.path, size: $0.size, changed: $0.changed, taken: nil, width: 1, height: 1, look: [0], colour: .zero) }, group = [SimilarPhotos.Group(photos: real, reason: "")], paths = real.map(\.path)
+    expect(SimilarPhotos.confirm(Set(paths), in: group).safe.isEmpty && SimilarPhotos.confirm(Set(paths), in: group).refused.count == 3)
+    expect(SimilarPhotos.confirm(Set(paths.prefix(2)), in: group).safe.count == 2)
+    try Data(count: 70_000).write(to: URL(fileURLWithPath: paths[2])); expect(SimilarPhotos.confirm(Set(paths.prefix(2)), in: group).safe.isEmpty)
+    try fm.removeItem(atPath: paths[2]); expect(SimilarPhotos.confirm(Set(paths.prefix(2)), in: group).refused.count == 2 && SimilarPhotos.confirm([paths[0]], in: group).safe.map(\.path) == [paths[0]])
+    expect(paths.prefix(2).allSatisfy(fm.fileExists(atPath:)))
 }
