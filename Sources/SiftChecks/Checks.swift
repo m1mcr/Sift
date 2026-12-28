@@ -734,6 +734,52 @@ func savedScansAreOnlyKeptWhole() throws {
     expect(load() == nil && Saved.size(in: folder) == 0 && FileManager.default.fileExists(atPath: folder.path + "/history.json"))
 }
 
+func aSetAmountPicksTheSafestFirst() {
+    let mb: Int64 = 1_000_000
+    func item(_ id: String, _ size: Int64, _ advice: Advice = .rebuildable, kind: Mesh.Kind = .junk, detail: String = CleanCategory.caches.rawValue, path: String? = nil, lock: String? = nil) -> Mesh.Item {
+        Mesh.Item(id: id, name: id, kind: kind, detail: detail, advice: advice, parts: [RemovalItem(path: path ?? "/t/" + id, size: size * mb)], lock: lock)
+    }
+    let all = [item("a", 500), item("b", 300), item("c", 90), item("dmg", 400, .personal, detail: CleanCategory.installers.rawValue), item("cookies", 200, .appData, detail: CleanCategory.cookies.rawValue),
+               item("mine", 9000, .personal, detail: CleanCategory.recordings.rawValue), item("mac", 9000, .system), item("app", 9000, .app, kind: .apps), item("open", 9000, lock: "Quit it first"), item("left", 9000, .personal, kind: .leftovers)]
+    func ids(_ target: Int64, _ app: Bool = false, _ kept: Set<String> = []) -> [String] { Goal.plan(target * mb, from: all, allowsAppData: app, keeping: kept).chosen.map(\.id) }
+    // The smallest one thing that is enough, or the largest until it is.
+    expect(ids(50) == ["c"] && ids(100) == ["b"] && ids(400) == ["a"] && ids(550) == ["a", "c"] && ids(0) == [] && ids(-5) == [])
+    // A step is used up before the next one starts.
+    expect(ids(891) == ["a", "b", "c", "dmg"])
+    let short = Goal.plan(5000 * mb, from: all, allowsAppData: false)
+    expect(!short.isMet && short.total == 1290 * mb && short.short == 3710 * mb && short.appDataCouldAdd == 200 * mb && short.steps == [.rebuilt: 890 * mb, .spent: 400 * mb])
+    let open = Goal.plan(5000 * mb, from: all, allowsAppData: true)
+    expect(open.chosen.last?.id == "cookies" && open.total == 1490 * mb && open.appDataCouldAdd == 0)
+    // Whatever is asked for, these never come along by themselves.
+    for target in [1, 100, 900, 5000, 90_000, Int64.max / mb] { for app in [true, false] { expect(Set(ids(target, app)).isDisjoint(with: ["mine", "mac", "app", "open", "left"])) } }
+    expect(ids(400, false, ["a"]) == ["b", "dmg"] || ids(400, false, ["a"]) == ["b", "c", "dmg"])
+    // Nothing is counted twice, and what is kept or locked stays when it is inside something else.
+    let nested = [item("outer", 100, path: "/t/x"), item("inner", 60, path: "/t/x/y"), item("near", 10, path: "/t/xy")]
+    expect(Goal.most(nested, allowsAppData: false) == 110 * mb)
+    expect(Goal.plan(.max, from: nested, allowsAppData: false, keeping: ["inner"]).chosen.map(\.id) == ["near"])
+    expect(Goal.plan(.max, from: nested + [item("shut", 1, path: "/t/x/z", lock: "no")], allowsAppData: false).chosen.map(\.id) == ["inner", "near"])
+    // What it proposes is what the sieve would hand to the review.
+    var mesh = Mesh(); mesh.kinds = []; let plan = Goal.plan(550 * mb, from: all, allowsAppData: false); plan.chosen.forEach { mesh.add($0) }
+    expect(mesh.files(from: all).reduce(0) { $0 + $1.size } == plan.total)
+    expect(Goal.amount("20", decimal: ".") == 20_000_000_000 && Goal.amount("1.5 TB", decimal: ".") == 1_500_000_000_000 && Goal.amount(" 500mb ", decimal: ".") == 500_000_000 && Goal.amount("2,5 GB", decimal: ",") == 2_500_000_000)
+    for bad in ["", "GB", "-5", "0", "abc", "1.2.3", "5 kb", "1e9", "999999999999", "nan", "٢٠"] { expect(Goal.amount(bad, decimal: ".") == nil) }
+}
+
+func growthComparesLikeWithLike() {
+    let calendar = Calendar.current, noon = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: Date())!, mb: Int64 = 1_000_000
+    func day(_ ago: Int, _ parts: [(String, Int64)], limited: Bool = false, free: Int64 = 0) -> PastScan { PastScan(date: calendar.date(byAdding: .day, value: -ago, to: noon)!, isLimited: limited, free: free * mb, parts: parts.map { .init(id: $0.0, name: String($0.0.split(separator: ":")[1]), size: $0.1 * mb) }) }
+    let old = day(9, [("app:a", 100), ("app:b", 500), ("app:c", 50), ("app:tiny", 5), ("clean:Logs", 30)], free: 900), new = day(0, [("app:a", 400), ("app:c", 50), ("app:d", 70), ("app:tiny", 9), ("clean:Logs", 80)], free: 700)
+    let growth = Growth.between(old, new, days: [old, day(5, []), day(3, [], limited: true), new])
+    expect(growth?.rows.map(\.id) == ["app:b", "app:a", "app:d", "clean:Logs"] && growth?.rows.map(\.how) == [.gone, .grew, .new, .grew])
+    expect(growth?.total(.app) == -126 * mb && growth?.total(.kind) == 50 * mb && growth?.smaller == [.app: 4 * mb])
+    expect(growth?.missed == 7 && growth?.freeBefore == 900 * mb && growth?.freeAfter == 700 * mb)
+    // A limited scan, the same day, or the wrong way round can't be compared.
+    expect(Growth.between(day(9, [], limited: true), new) == nil && Growth.between(new, new) == nil && Growth.between(new, old) == nil)
+    // Something not looked at then hasn't grown since.
+    expect(Growth.between(day(4, [("clean:Logs", 80)]), new)?.rows.isEmpty == true)
+    expect(Growth.days(comparableWith: new, in: [old, day(3, [], limited: true), day(2, []), new]).map(\.date) == [day(2, []).date, old.date])
+}
+
 func changesComeFromRealDays() throws {
     let folder = URL(fileURLWithPath: try fixture(["x": 1])), day = 86_400.0, now = Date()
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -869,7 +915,9 @@ func hugeSizesDoNotOverflow() {
         shapesKeepEveryGrain()
         try savedScansAreOnlyKeptWhole()
         try changesComeFromRealDays()
-        print(failures == 0 ? "All 44 checks passed" : "\(failures) expectations failed")
+        aSetAmountPicksTheSafestFirst()
+        growthComparesLikeWithLike()
+        print(failures == 0 ? "All 46 checks passed" : "\(failures) expectations failed")
         exit(failures == 0 ? 0 : 1)
     }
 }
