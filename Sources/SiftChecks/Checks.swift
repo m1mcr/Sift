@@ -685,6 +685,68 @@ func questionsGiveNothingAway() {
     expect(Question([], account: me).leftOut == 0)
 }
 
+private func savedExample(_ date: Date = Date(timeIntervalSinceNow: -7200), limited: Bool = false) -> SavedScan {
+    let node = HiddenNode(path: "/Users/x/.cache", isDirectory: true), child = HiddenNode(path: "/Users/x/.cache/a", isDirectory: false)
+    node.size = 5_000_000; node.fileCount = 9; child.size = 4_000_000; child.fileCount = 1; node.children = [child]
+    var one = app("Tool \"é\" 👩‍💻"); one.appSize = 70_000_000; one.support = [RemovalItem(path: "/Users/x/Library/Caches/t", size: 3)]; one.verdict = .review; one.reasons = ["Not opened"]
+    let bloat = BloatReport(apps: [one], leftovers: [Leftover(bundleID: "com.gone", items: [RemovalItem(path: "/Users/x/Library/Logs/gone", size: 12)])],
+                            background: [BackgroundItem(label: "l", path: "/Library/LaunchAgents/l.plist", program: nil, isSystemWide: true, isBroken: true)])
+    return SavedScan(date: date, isLimited: limited, total: 1_000_000_000, free: 400_000_000,
+                     clean: [CleanItem(title: "Tool", category: .caches, parts: [RemovalItem(path: "/Users/x/Library/Caches/tool", size: 8_000_000)], openApp: "Tool", owner: "com.tool", isOld: true)],
+                     bloat: bloat, hidden: HiddenReport(groups: [HiddenGroup(area: .home, items: [node], smallItemsSize: 7, smallItemsCount: 2)], unreadable: ["/no"], skipped: ["/skip"]))
+}
+
+func savedScansAreOnlyKeptWhole() throws {
+    let folder = URL(fileURLWithPath: try fixture(["history.json": 10])), file = folder.appendingPathComponent("last-scan.json"), home = "/Users/x"
+    defer { try? FileManager.default.removeItem(at: folder) }
+    func load(_ home: String = home, now: Date = Date()) -> SavedScan? { Saved.load(from: folder, home: home, now: now) }
+    expect(load() == nil)
+    let scan = savedExample()
+    try Saved.save(scan, in: folder, home: home)
+    let back = load()
+    expect(back?.clean.first?.id == scan.clean[0].id && back?.clean.first?.openApp == "Tool" && back?.clean.first?.isOld == true && back?.clean.first?.size == 8_000_000)
+    expect(back?.bloat.apps.first?.name == scan.bloat.apps[0].name && back?.bloat.apps.first?.verdict == .review && back?.bloat.apps.first?.totalSize == 70_000_003)
+    expect(back?.bloat.leftovers.first?.size == 12 && back?.bloat.background.first?.isBroken == true)
+    expect(back?.hidden.total == 5_000_007 && back?.hidden.groups.first?.items.first?.children.first?.size == 4_000_000 && back?.hidden.unreadable == ["/no"])
+    expect((try FileManager.default.attributesOfItem(atPath: file.path))[.posixPermissions] as? Int == 0o600)
+
+    // Another account's results, or ones from the future, aren't shown.
+    expect(load("/Users/y") == nil && load(now: Date(timeIntervalSinceNow: -90_000)) == nil)
+    // Cut short, altered, from another version, or not JSON at all.
+    let good = try Data(contentsOf: file), text = String(decoding: good, as: UTF8.self)
+    let spoiled = [text.prefix(text.count / 2) + "", "", "null", "[]", text.replacingOccurrences(of: "\"version\":1", with: "\"version\":2"), text.replacingOccurrences(of: "8000000", with: "-8000000"),
+                   text.replacingOccurrences(of: "8000000", with: "9000000000000000000"), text.replacingOccurrences(of: "App caches", with: "No such kind"), text.replacingOccurrences(of: "Caches\\/tool", with: "..\\/..\\/tool")]
+    for bad in spoiled { expect(bad != text); try Data(bad.utf8).write(to: file); expect(load() == nil) }
+    // A failed write leaves the last good one alone, as on a full disk.
+    try good.write(to: file)
+    chmod(folder.path, 0o500); expect((try? Saved.save(scan, in: folder, home: home)) == nil); chmod(folder.path, 0o700)
+    expect(load() != nil && Saved.size(in: folder) > 0)
+    try Saved.clear(in: folder)
+    expect(load() == nil && Saved.size(in: folder) == 0 && FileManager.default.fileExists(atPath: folder.path + "/history.json"))
+}
+
+func changesComeFromRealDays() throws {
+    let folder = URL(fileURLWithPath: try fixture(["x": 1])), day = 86_400.0, now = Date()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    func past(_ days: Double, _ size: Int64, limited: Bool = false, extra: Bool = false) -> PastScan {
+        PastScan(date: now.addingTimeInterval(-days * day), isLimited: limited, free: 1000, parts: [.init(id: "app:a", name: "A", size: size)] + (extra ? [.init(id: "app:n", name: "N", size: 200_000_000)] : []))
+    }
+    let today = past(0, 500_000_000, extra: true)
+    expect(Saved.changes(today, since: []) == nil)
+    // Not with itself, and not with a scan that could see less.
+    expect(Saved.changes(today, since: [today, past(3, 1, limited: true)]) == nil)
+    let change = Saved.changes(today, since: [past(9, 1), past(3, 100_000_000), today])
+    expect(change?.grew.map(\.by) == [400_000_000, 200_000_000] && change?.grew.last?.isNew == true && change?.grew.first?.isNew == false)
+    expect(Saved.changes(past(0, 100), since: [past(3, 900_000_000)])?.grew.isEmpty == true)
+    for days in stride(from: 60.0, through: 1, by: -1) { try Saved.remember(past(days, 5), in: folder) }
+    try Saved.remember(past(1, 6), in: folder)
+    let kept = Saved.past(in: folder)
+    expect(kept.count == 40 && kept.last?.parts.first?.size == 6 && Set(kept.map(\.date)).count == 40)
+    try Data("{".utf8).write(to: folder.appendingPathComponent("past-scans.json"))
+    expect(Saved.past(in: folder).isEmpty)
+    expect(PastScan(savedExample()).parts.map(\.id).contains("clean:App caches"))
+}
+
 func shapesKeepEveryGrain() {
     func pile(_ id: String, _ size: Int64, _ children: [Place] = []) -> Place { Place(id: id, name: id, size: size, tone: .dim, children: children) }
     let root = pile("disk", 100, [pile("a", 60, [pile("a1", 40), pile("a2", 20)]), pile("b", 40)])
@@ -766,7 +828,9 @@ func hugeSizesDoNotOverflow() {
         hugeSizesDoNotOverflow()
         questionsGiveNothingAway()
         shapesKeepEveryGrain()
-        print(failures == 0 ? "All 41 checks passed" : "\(failures) expectations failed")
+        try savedScansAreOnlyKeptWhole()
+        try changesComeFromRealDays()
+        print(failures == 0 ? "All 43 checks passed" : "\(failures) expectations failed")
         exit(failures == 0 ? 0 : 1)
     }
 }
