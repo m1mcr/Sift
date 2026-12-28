@@ -55,6 +55,9 @@ public struct Spot: Equatable, Sendable {
     public let parent: Int?
     public let depth: Int
     public var grains = 0
+    public init(place: Place, x: Double, y: Double, radius: Double, box: (width: Double, height: Double)? = nil, parent: Int?, depth: Int, grains: Int = 0) {
+        self.place = place; self.x = x; self.y = y; self.radius = radius; self.box = box; self.parent = parent; self.depth = depth; self.grains = grains
+    }
     public static func == (a: Spot, b: Spot) -> Bool { a.place.id == b.place.id && a.place.size == b.place.size && a.x == b.x && a.y == b.y && a.radius == b.radius && a.grains == b.grains && a.box?.width == b.box?.width && a.box?.height == b.box?.height && a.place.tone == b.place.tone }
     public func contains(_ px: Double, _ py: Double) -> Bool {
         if let box { return abs(px - x) <= box.width / 2 && abs(py - y) <= box.height / 2 }
