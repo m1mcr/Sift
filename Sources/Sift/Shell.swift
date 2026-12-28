@@ -428,7 +428,7 @@ private struct WorldPane: View {
     @ObservedObject var world: World
     @ObservedObject var hover: Hover
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 14) {
             Color.clear.grainSlot(.world)
             Group {
                 if let place = world.pointed { Text(place.name).fontWeight(.semibold).foregroundStyle(.white) + Text("  " + bytes(place.size)).foregroundStyle(Theme.soft) }

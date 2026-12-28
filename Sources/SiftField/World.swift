@@ -146,11 +146,11 @@ public enum WorldLayout {
     /// Dated layers, newest on top. Each thing removed is a stretch of its layer.
     public static func layers(_ days: [Place], aspect: Double) -> [Spot] {
         let most = Double(days.map(\.size).max() ?? 1), wide = aspect * 2 * 0.98
-        var y = -0.96, spots: [Spot] = []
+        var y = -1.05, spots: [Spot] = []
         for day in days {
             // Thicker for more, but never too thin to read or so thick that it hides the rest.
             let tall = 0.13 + 0.42 * (Double(day.size) / max(most, 1)).squareRoot(), at = spots.count
-            y += 0.15
+            y += 0.07
             spots.append(Spot(place: day, x: 0, y: y + tall / 2, radius: wide / 2, box: (wide, tall), parent: nil, depth: 0))
             let sum = Double(max(day.children.reduce(0) { $0 + $1.size }, 1)), least = min(0.02, 0.5 / Double(max(day.children.count, 1)))
             let shares = day.children.map { max(Double($0.size) / sum, least) }, whole = shares.reduce(0, +)

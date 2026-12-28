@@ -790,6 +790,8 @@ func surfaceNeverOverlaps() {
         }
         // Quick changes, one on top of another: at the end only the last shape's grains are left.
         let card = WorldLayout.one(groups[0], next: Array(groups[1...3]), kept: [groups[4]], going: [groups[5]], aspect: aspect, count: 6_000)
+        let queue = WorldLayout.one(groups[0], next: (0..<12).map { Place(id: "n\($0)", name: "", size: 9, tone: .mid) }, kept: [], going: [], aspect: aspect, count: 6_000).filter { $0.place.id.hasPrefix("n") }
+        expect(queue.count == 12 && zip(queue, queue.dropFirst()).allSatisfy { $0.x + $0.radius < $1.x - $1.radius })
         var shape = Arrangement(answer), slots = Deal(from: Arrangement(), [], to: shape).dot
         for spots in [card, answer, card] { let next = Arrangement(spots), deal = Deal(from: shape, slots, to: next); shape = next; slots = deal.dot }
         let rest = Deal(settling: slots, in: shape).dot

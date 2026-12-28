@@ -38,7 +38,7 @@ extension WorldLayout {
             spots.append(Spot(place: current, x: 0, y: -0.16, radius: r, parent: nil, depth: 1, grains: count / 2))
         }
         let step = min(0.2, aspect * 1.7 / Double(max(next.count, 1)))
-        for (i, place) in next.enumerated() { spots.append(Spot(place: place, x: (Double(i) - Double(next.count - 1) / 2) * step, y: -0.90, radius: 0.028 + 0.045 * (Double(max(place.size, 0)) / most).squareRoot(), parent: nil, depth: 1, grains: 60)) }
+        for (i, place) in next.enumerated() { spots.append(Spot(place: place, x: (Double(i) - Double(next.count - 1) / 2) * step, y: -0.90, radius: min(0.028 + 0.045 * (Double(max(place.size, 0)) / most).squareRoot(), step * 0.46), parent: nil, depth: 1, grains: 60)) }
         for (side, places) in [(-1.0, kept), (1.0, going)] where !places.isEmpty {
             let r = min(0.26, aspect * 0.4), x = side * (aspect - r - 0.02), share = max(count / 4 / places.count, 4)
             for (place, at) in zip(places, pack(places.map { max($0.size, 1) })) { spots.append(Spot(place: place, x: x + at.x * r, y: 0.70 + at.y * r, radius: at.r * r, parent: nil, depth: 1, grains: share)) }
