@@ -10,7 +10,10 @@ public struct DuplicateGroup: Identifiable, Sendable {
     public var managed: Set<String> = []
     /// Everything it is reasonable to remove in one go.
     public var extras: [String] { paths.dropFirst().filter { !managed.contains($0) } }
-    public var wasted: Int64 { size * Int64(max(paths.count - 1, 0)) }
+    public var wasted: Int64 { Self.times(size, max(paths.count - 1, 0)) }
+    /// A sparse file can claim any size, so this stops at the most a number can hold instead of crashing.
+    static func times(_ size: Int64, _ count: Int) -> Int64 { let (all, over) = size.multipliedReportingOverflow(by: Int64(count)); return over ? Int64.max / 4096 : min(all, Int64.max / 4096) }
+    public var whole: Int64 { Self.times(size, paths.count) }
 }
 
 public enum DuplicateFinder {

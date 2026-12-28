@@ -20,10 +20,23 @@ public enum Command {
         }
     }
 
-    private final class Box: @unchecked Sendable { var data = Data() }
+    /// What a tool has written so far.
+    private final class Box: @unchecked Sendable {
+        private let lock = NSLock(); private var data = Data()
+        func add(_ more: Data) { lock.lock(); data.append(more); lock.unlock() }
+        var all: Data { lock.lock(); defer { lock.unlock() }; return data }
+        /// FileHandle would wait for a full block, which a helper left running never fills.
+        func fill(from file: FileHandle) {
+            var block = [UInt8](repeating: 0, count: 65_536)
+            while true {
+                let got = Darwin.read(file.fileDescriptor, &block, block.count)
+                if got > 0 { add(Data(block[0..<got])) } else if got == 0 || errno != EINTR { return }
+            }
+        }
+    }
 
     private static func runNow(_ tool: String, _ arguments: [String], _ environment: [String: String], _ limit: Int) -> CommandResult {
-        let process = Process(), out = Pipe(), err = Pipe(), ended = DispatchSemaphore(value: 0), read = DispatchGroup(), errors = Box()
+        let process = Process(), out = Pipe(), err = Pipe(), ended = DispatchSemaphore(value: 0), read = DispatchGroup(), output = Box(), errors = Box()
         process.executableURL = URL(fileURLWithPath: tool)
         process.arguments = arguments
         if !environment.isEmpty { process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 } }
@@ -33,11 +46,12 @@ public enum Command {
         process.terminationHandler = { _ in ended.signal() }
         do { try process.run() } catch { return CommandResult(status: -1, output: "", errors: error.localizedDescription) }
         // Errors are read alongside, or a tool that fills one pipe would wait forever.
-        DispatchQueue.global(qos: .userInitiated).async(group: read) { errors.data = err.fileHandleForReading.readDataToEndOfFile() }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        read.wait()
+        DispatchQueue.global(qos: .userInitiated).async(group: read) { errors.fill(from: err.fileHandleForReading) }
+        DispatchQueue.global(qos: .userInitiated).async(group: read) { output.fill(from: out.fileHandleForReading) }
         ended.wait()
-        return CommandResult(status: process.terminationStatus, output: String(decoding: data.prefix(limit), as: UTF8.self), errors: String(decoding: errors.data, as: UTF8.self))
+        // A helper that a tool leaves running keeps the pipes open, so don't wait for it once the tool itself is done.
+        _ = read.wait(timeout: .now() + 3)
+        return CommandResult(status: process.terminationStatus, output: String(decoding: output.all.prefix(limit), as: UTF8.self), errors: String(decoding: errors.all, as: UTF8.self))
     }
 
     /// Shows macOS's own password window, then runs the script as an administrator. Sift never sees the password.

@@ -230,7 +230,9 @@ struct Notice: Identifiable {
                 bloat = b; hidden = h; clean = c
                 chosen = Set(c.filter { $0.category.selectedByDefault && canClean($0) }.map(\.id))
                 scannedAt = started; worldIsOld = true
-                withAnimation { refreshDisk() }
+                // Something removed while the scan was running may still be in what it found.
+                let gone = history.filter { $0.date >= started && $0.languageFolders == nil && !FileManager.default.fileExists(atPath: $0.original) }.map(\.original)
+                withAnimation { if gone.isEmpty { refreshDisk() } else { forget(gone) } }
             }
             isScanning = false
         }
@@ -300,9 +302,12 @@ struct Notice: Identifiable {
         Task {
             if !isScanning { scan() }
             await task?.value
+            // Stopping the scan stops the sweep. What an earlier scan found isn't offered instead.
+            if task?.isCancelled == true { isPreparingSweep = false; return }
             if full {
                 if !isCheckingLanguages, languages == nil { checkLanguages() }
                 await languageTask?.value
+                if languageTask?.isCancelled == true { isPreparingSweep = false; return }
             }
             isPreparingSweep = false
             let items = (clean ?? []).filter { item in
@@ -419,16 +424,29 @@ struct Notice: Identifiable {
     }
 
     func putBack(_ records: [TrashRecord]) {
-        guard !isRemoving else { return }
-        var done: [TrashRecord] = [], failed: [String] = []
-        for record in records {
-            if let reason = Remover.putBack(record) { failed.append((record.original as NSString).lastPathComponent + ": " + reason) } else { done.append(record) }
+        guard !isRemoving, !records.isEmpty else { return }
+        isRemoving = true
+        // To one side, since a slow or external disk would otherwise freeze the window.
+        Task {
+            let (done, failed) = await Task.detached {
+                var done: [TrashRecord] = [], failed: [String] = []
+                for record in records {
+                    if let reason = Remover.putBack(record) { failed.append((record.original as NSString).lastPathComponent + ": " + reason) } else { done.append(record) }
+                }
+                return (done, failed)
+            }.value
+            isRemoving = false
+            finishPutBack(done, failed)
         }
+    }
+
+    private func finishPutBack(_ done: [TrashRecord], _ failed: [String]) {
         let ids = Set(done.map(\.id))
         history.removeAll { ids.contains($0.id) }
         selected = []
         measured = [:]
-        entries = []
+        // Start the measurement over. Carrying on would leave a partial list that looks complete.
+        folderTask?.cancel(); isMeasuring = false; entries = []
         if page == .explorer { load(folder) }
         var message = done.isEmpty ? "" : (done.count == 1 ? tidy(done[0].original) : "\(done.count) items are back where they were.") + "\nScan again to refresh the lists."
         if !failed.isEmpty {

@@ -207,8 +207,15 @@ public enum SettingStore {
 
     /// Stores a value, or clears it when it is what macOS does anyway. Returns a problem, or nil.
     public static func set(_ setting: MacSetting, to value: SettingValue, was old: Data?) async -> String? {
+        let isFirst = !changed().contains(setting.id)
         remember(setting, old)
-        return await write(setting, value == setting.normal && !setting.alwaysStored ? nil : value.plist, had: old != nil)
+        let problem = await write(setting, value == setting.normal && !setting.alwaysStored ? nil : value.plist, had: old != nil)
+        // It failed or was cancelled, so there is nothing to undo.
+        if problem != nil, isFirst {
+            var originals = UserDefaults.standard.dictionary(forKey: originalsKey) as? [String: Data] ?? [:]
+            originals[setting.id] = nil; UserDefaults.standard.set(originals, forKey: originalsKey)
+        }
+        return problem
     }
 
     static func remember(_ setting: MacSetting, _ old: Data?) {

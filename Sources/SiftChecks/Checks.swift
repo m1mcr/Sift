@@ -603,6 +603,53 @@ func worldAddsUpAtEveryLevel() {
     for _ in 0..<100 { let some = sizes(80).enumerated().map { Place(id: "\($0)", name: "\($0)", size: $1, tone: .mid) }; expect(Place.gather(some, in: "x", limit: 24, tone: .dim).reduce(0) { $0 + $1.size } == some.reduce(0) { $0 + $1.size }) }
 }
 
+func damagedHistoryIsKept() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("sift-check-" + UUID().uuidString), file = folder.appendingPathComponent("history.json")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    func aside() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.contains("damaged") } }
+    let good = (0..<3).map { TrashRecord(id: UUID(), original: "/t/\($0)", trashed: "/u/\($0)", size: 5, date: Date()) }
+    let data = try JSONEncoder().encode(good)
+    expect(History.load(from: file).isEmpty)
+    try data.write(to: file); expect(History.load(from: file).map(\.id) == good.map(\.id)); expect(try aside().isEmpty)
+    // One entry can't be read: the others stay, and the file is set aside.
+    var list = try JSONSerialization.jsonObject(with: data) as! [[String: Any]]
+    list[1]["size"] = "lots"; try JSONSerialization.data(withJSONObject: list).write(to: file)
+    expect(History.load(from: file).map(\.id) == [good[0].id, good[2].id]); expect(try aside().count == 1)
+    list[1]["size"] = Int64.max; list[2]["size"] = -4; try JSONSerialization.data(withJSONObject: list).write(to: file)
+    expect(History.load(from: file).map(\.id) == [good[0].id])
+    // Cut off in the middle, as after a crash or a full disk.
+    for name in try aside() { try FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
+    try data.prefix(data.count / 2).write(to: file)
+    expect(History.load(from: file).isEmpty); expect(try aside().count == 1)
+}
+
+func toolsCannotHangSift() async {
+    // A helper left running keeps the output open long after the tool has ended.
+    var start = Date()
+    let left = await Command.run("/bin/sh", ["-c", "echo done; sleep 20 & exit 0"])
+    expect(left.status == 0 && left.output == "done\n" && Date().timeIntervalSince(start) < 8)
+    // Lots of output on both sides, a failure, and a tool that isn't there.
+    start = Date()
+    let much = await Command.run("/bin/sh", ["-c", "for i in $(seq 40000); do echo 0123456789; echo 0123456789 >&2; done; exit 3"])
+    expect(much.status == 3 && much.output.count == 440_000 && much.errors.count == 440_000 && Date().timeIntervalSince(start) < 60)
+    let none = await Command.run("/nowhere/tool", []); expect(none.status != 0 && none.problem != nil)
+    expect(await Command.run("/bin/sh", ["-c", "kill -9 $$"]).status != 0)
+}
+
+func hugeSizesDoNotOverflow() {
+    let group = DuplicateGroup(id: "x", size: Int64.max - 1, paths: ["/a", "/b", "/c"])
+    expect(group.wasted > 0 && group.whole > 0 && group.wasted + group.whole > 0)
+    let some = [Int64.max / 4096, 1, 0].enumerated().map { Place(id: "\($0)", name: "", size: $1, tone: .mid) }
+    let disk = Place(id: "disk", name: "", size: some.reduce(0) { $0 + $1.size }, tone: .mid, children: some)
+    let laid = WorldLayout.grained(WorldLayout.tree(disk, aspect: 1.5), focus: 0, count: 12_000)
+    expect(laid.spots.allSatisfy { $0.x.isFinite && $0.y.isFinite && $0.radius.isFinite && $0.radius > 0 })
+    let empty = Place(id: "disk", name: "", size: 0, tone: .mid)
+    expect(WorldLayout.grained(WorldLayout.tree(empty, aspect: 1), focus: 0, count: 12_000).scale == 1)
+    expect(WorldLayout.layers([], aspect: 1).isEmpty && WorldLayout.sieve(held: [], passing: [], aspect: 1, line: 0.16).isEmpty)
+    expect(WorldLayout.evenly([], count: 100).scale == 1)
+}
+
 @main struct Checks {
     static func main() async throws {
         try countsOnlyHiddenContent()
@@ -641,7 +688,10 @@ func worldAddsUpAtEveryLevel() {
         oneAtATimeIsCareful()
         meshIsCareful()
         worldAddsUpAtEveryLevel()
-        print(failures == 0 ? "All 36 checks passed" : "\(failures) expectations failed")
+        try damagedHistoryIsKept()
+        await toolsCannotHangSift()
+        hugeSizesDoNotOverflow()
+        print(failures == 0 ? "All 39 checks passed" : "\(failures) expectations failed")
         exit(failures == 0 ? 0 : 1)
     }
 }

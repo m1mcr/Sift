@@ -80,7 +80,7 @@ final class WorldView: NSView, CALayerDelegate {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true; layerContentsRedrawPolicy = .never
-        metal.pixelFormat = .bgra8Unorm; metal.isOpaque = false; metal.framebufferOnly = true
+        metal.allowsNextDrawableTimeout = true; metal.pixelFormat = .bgra8Unorm; metal.isOpaque = false; metal.framebufferOnly = true
         metal.maximumDrawableCount = 2; metal.delegate = self
         layer?.addSublayer(metal); layer?.addSublayer(names)
         loop.fillColor = NSColor.white.withAlphaComponent(0.08).cgColor; loop.strokeColor = NSColor(hex: 0xDCE8E6).cgColor; loop.lineWidth = 1.5
@@ -286,6 +286,8 @@ final class WorldView: NSView, CALayerDelegate {
             let step = goal[i] - leaves[i].light
             leaves[i].light = abs(step) < 0.01 || isStill ? goal[i] : leaves[i].light + step * Float(1 - exp(-gap * 16)); moves = true
         }
+        // Never queue up behind a busy graphics chip: waiting for it would freeze the window.
+        guard waiting < 2 else { return }
         guard moves || needsFrame else { link.isPaused = true; lastFrame = 0; return }
         needsFrame = false
         let work = CACurrentMediaTime()
@@ -295,9 +297,24 @@ final class WorldView: NSView, CALayerDelegate {
             let shown = lastFrame > 0 ? (now - lastFrame) * 1000 : 0, cpu = (CACurrentMediaTime() - work) * 1000
             commands.addCompletedHandler { done in let gpu = (done.gpuEndTime - done.gpuStartTime) * 1000; DispatchQueue.main.async { record([shown, cpu, gpu]) } }
         }
+        waiting += 1
+        commands.addCompletedHandler { [weak self] done in
+            let failed = done.status == .error
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.finished(failed) } }
+        }
         commands.present(drawable); commands.commit()
         lastFrame = now
     }
+
+    private var waiting = 0, failures = 0
+    /// One bad frame can happen. If they keep failing, the plain view takes over.
+    private func finished(_ failed: Bool) {
+        waiting = max(waiting - 1, 0); failures = failed ? failures + 1 : 0
+        if failures >= 5 { failures = 0; link?.isPaused = true; world?.giveUp() } else if failed { wake() }
+    }
+
+    /// Metal takes at most 4 KB this way.
+    private static let mostRects = 250
 
     private func draw(into texture: MTLTexture, _ now: Double) -> MTLCommandBuffer? {
         guard let kit = Self.kit, let commands = kit.queue.makeCommandBuffer() else { return nil }
@@ -310,7 +327,7 @@ final class WorldView: NSView, CALayerDelegate {
         view.offset = SIMD2(Float(Double(area.midX) + (base.x - eye.x) * eye.zoom), Float(Double(area.midY) + (base.y - eye.y) * eye.zoom))
         view.size = SIMD2(Float(w), Float(h)); view.time = Float(now - began); view.span = Float(span); view.fall = isFalling ? 1 : 0
         view.sway = scene.isSifting && !isStill ? 1 : 0; view.clock = Float(now.truncatingRemainder(dividingBy: 1000)); view.pixels = Float(texture.width) / Float(max(w, 1))
-        view.rects = UInt32(rects.count)
+        view.rects = UInt32(min(rects.count, Self.mostRects))
         if let line = scene.line { view.line = Float(screen(0, line).y) }
         // Soft ground under each pile, so that it sits on something.
         var ground: [SIMD4<Float>] = []
@@ -327,13 +344,13 @@ final class WorldView: NSView, CALayerDelegate {
         }
         // Layers scroll, so they stop at the edge of their own space.
         if scene.kind == .layers {
-            let k = Double(view.pixels), left = max(Int(Double(area.minX - 4) * k), 0), top = max(Int(Double(area.minY) * k), 0)
+            let k = Double(view.pixels), left = min(max(Int(Double(area.minX - 4) * k), 0), texture.width - 1), top = min(max(Int(Double(area.minY) * k), 0), texture.height - 1)
             encoder.setScissorRect(MTLScissorRect(x: left, y: top, width: max(min(Int(Double(area.width + 8) * k), texture.width - left), 1), height: max(min(Int(Double(area.height) * k), texture.height - top), 1)))
         }
         if let buffer, !leaves.isEmpty, let states = kit.device.makeBuffer(bytes: leaves, length: MemoryLayout<Leaf>.stride * leaves.count, options: .storageModeShared) {
             encoder.setRenderPipelineState(kit.grains)
             encoder.setVertexBuffer(buffer, offset: 0, index: 0); encoder.setVertexBytes(&view, length: MemoryLayout<Eye>.stride, index: 1); encoder.setVertexBuffer(states, offset: 0, index: 2)
-            let clear = rects.isEmpty ? [SIMD4<Float>(0, 0, 0, 0)] : rects
+            let clear = rects.isEmpty ? [SIMD4<Float>(0, 0, 0, 0)] : Array(rects.prefix(Self.mostRects))
             encoder.setVertexBytes(clear, length: 16 * clear.count, index: 3)
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: grains.count)
         }

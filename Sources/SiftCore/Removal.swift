@@ -152,7 +152,20 @@ public enum History {
         URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support/Sift/history.json")
     }
     public static func load() -> [TrashRecord] {
-        (try? JSONDecoder().decode([TrashRecord].self, from: Data(contentsOf: file))) ?? []
+        load(from: file)
+    }
+    /// Reads whatever can still be read. A damaged file is set aside first, since the next save would replace it.
+    static func load(from file: URL) -> [TrashRecord] {
+        guard let data = try? Data(contentsOf: file) else { return [] }
+        struct Entry: Decodable { let record: TrashRecord?; init(from decoder: Decoder) { record = try? TrashRecord(from: decoder) } }
+        let entries = try? JSONDecoder().decode([Entry].self, from: data), records = (entries ?? []).compactMap(\.record)
+        // A size no disk can hold would overflow the totals.
+        let sound = records.filter { $0.size >= 0 && $0.size < 1 << 52 }
+        if entries == nil || sound.count != entries?.count {
+            let aside = file.deletingPathExtension().appendingPathExtension("damaged-\(Int(Date().timeIntervalSince1970)).json")
+            try? FileManager.default.copyItem(at: file, to: aside)
+        }
+        return sound
     }
     public static func save(_ records: [TrashRecord]) throws {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)

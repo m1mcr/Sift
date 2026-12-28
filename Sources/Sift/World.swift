@@ -43,16 +43,20 @@ import SwiftUI
         WorldView.prepare { [weak self] works in Self.canDraw = works; self?.isReady = works; if !works { self?.model.objectWillChange.send() } }
     }
 
+    /// The graphics chip stopped answering, so everything carries on as lists.
+    func giveUp() { Self.canDraw = false; isReady = false; model.objectWillChange.send() }
+
     // MARK: What there is
 
     /// Called whenever the disk or the scan changes. `clears` is for when files have moved, so measured folders are out of date.
     func rebuild(_ detail: DiskShares.Detail, clears: Bool = false) {
         self.detail = detail
-        if clears { inside = [:]; picked = []; hasDates = false }
+        if clears { inside = [:]; picked = []; hasDates = false; measure?.cancel(); measuring = nil }
         let whole = Place(id: Self.disk, name: "Your disk", size: model.diskTotal, tone: .dim, children: detail.shares.map(group)).filled(inside)
         if whole != root { root = whole }
         if root.trail(to: focus) == nil { focus = Self.disk }
         if mesh != nil, clears { gatherItems() }
+        if clears, focus != Self.disk { lookInside(here) }
     }
 
     private func group(_ share: Share) -> Place {
@@ -361,7 +365,7 @@ extension Model {
         case .explorer: top = Place.gather(entries.filter { matches($0.name) }.map { let path = Explorer.normal($0.path); return Place(id: path, name: $0.name, size: $0.size, tone: $0.isDirectory ? .mid : .pale, path: path, opens: $0.isDirectory) }, in: folder, tone: .dim)
         case .duplicates:
             top = Place.gather((duplicates ?? []).filter { $0.paths.contains(where: matches) }.map { group in
-                Place(id: group.id, name: (group.paths[0] as NSString).lastPathComponent, size: group.size * Int64(group.paths.count), tone: .mid,
+                Place(id: group.id, name: (group.paths[0] as NSString).lastPathComponent, size: group.whole, tone: .mid,
                       children: group.paths.map { Place(id: $0, name: ($0 as NSString).lastPathComponent, size: group.size, tone: duplicateChosen.contains($0) ? .go : .pale, path: $0) })
             }, in: "duplicates", limit: 24, tone: .dim)
         case .monitor:
