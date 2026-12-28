@@ -182,7 +182,8 @@ final class Stage: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
     }
 
     private func take(_ swap: Swap, area rect: CGRect?, still: Bool, isNear: Bool) {
-        pending.append(swap)
+        // Nothing is drawn while hidden, so only the latest shape is kept, and it starts out settled.
+        if isHidden && meter == nil || pending.count > 6 { pending = [swap]; state = nil } else { pending.append(swap) }
         base = swap.shape.base; count = swap.count
         isStill = still
         guard !swap.isQuiet else { wake(); return }
