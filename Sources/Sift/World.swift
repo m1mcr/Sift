@@ -497,6 +497,7 @@ extension Model {
         case .duplicates: !(duplicates ?? []).isEmpty
         case .history: !history.isEmpty
         case .grew: !grewRows.isEmpty
+        case .system: systemData != nil
         case .monitor: true
         case .brew: brew.report != nil
         default: false
@@ -528,6 +529,7 @@ extension Model {
                 Place(id: group.id, name: (group.paths[0] as NSString).lastPathComponent, size: group.whole, tone: .mid,
                       children: group.paths.map { Place(id: $0, name: ($0 as NSString).lastPathComponent, size: group.size, tone: duplicateChosen.contains($0) ? .go : .pale, path: $0) })
             }, in: "duplicates", limit: 24, tone: .dim)
+        case .system: top = systemData.map(systemPlaces) ?? []
         case .grew: top = Place.gather(grewRows.map { Place(id: $0.id, name: $0.name, size: abs($0.by), tone: $0.by > 0 ? .pale : .hole) }, in: "grew", tone: .dim)
         case .monitor:
             let now = monitor.now?.processes.sorted { $0.memory > $1.memory } ?? []
@@ -578,6 +580,7 @@ extension Model {
             if canClean(item) { if chosen.contains(item.id) { chosen.remove(item.id) } else { chosen.insert(item.id) } }
             openGroups.insert(item.category.group.rawValue)
         case .apps: if let path = place.path { selected = [path]; spot = path }
+        case .system: if place.id.hasPrefix("system:") { selected = [place.id]; spot = place.id }
         case .grew: if grewRows.contains(where: { $0.id == place.id }) { selected = [place.id]; spot = place.id }
         case .brew: if place.id.hasPrefix("brew:") { selected = [String(place.id.dropFirst(5))] }
         case .explorer: if place.opens { browse(place.id) } else if place.path != nil { selected = [place.id]; spot = place.id }

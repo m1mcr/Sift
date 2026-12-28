@@ -317,6 +317,7 @@ struct IndexPage: View {
         case .find: return model.tools.results.map { "\($0.count) found" } ?? ""
         case .hidden: return model.hidden.map { bytes($0.total) } ?? "Not scanned"
         case .grew: return growthFigure
+        case .system: return model.systemData.map { bytes($0.parts.filter { $0.keeper != .you }.compactMap(\.size).reduce(0, +)) } ?? "Not measured"
         case .monitor: return "Live"
         case .info: return "macOS \(ProcessInfo.processInfo.operatingSystemVersion.majorVersion).\(ProcessInfo.processInfo.operatingSystemVersion.minorVersion)"
         case .maintenance: return "\(MaintenanceTask.allCases.filter(\.isAvailable).count) jobs"
@@ -359,7 +360,7 @@ struct PageFrame: View {
                         Button { model.scan() } label: { Image(systemName: "arrow.clockwise") }
                             .help("Scan again. Scanning changes nothing.").accessibilityLabel("Scan again")
                     }
-                    if page.canFilter, model.deck == nil, page != .grew || model.growth != nil {
+                    if page.canFilter, model.deck == nil, page != .grew || model.growth != nil, page != .system || model.systemData != nil {
                         TextField("Filter", text: $model.search, prompt: Text("Filter by name")).labelsHidden().textFieldStyle(.roundedBorder).frame(width: 160).focused($isFiltering)
                             .background { Button("") { isFiltering = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true) }
                     }
@@ -400,6 +401,7 @@ struct PageFrame: View {
         case .settings: SettingsPage(model: model, tools: model.tools)
         case .brew: BrewPage(model: model, brew: model.brew)
         case .grew: GrewPage(model: model)
+        case .system: SystemDataPage(model: model)
         case .monitor: MonitorPage(model: model, monitor: model.monitor)
         case .find: FindPage(model: model, tools: model.tools)
         case .tools: FileToolsPage(tools: model.tools, model: model)

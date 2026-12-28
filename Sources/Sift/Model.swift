@@ -5,7 +5,7 @@ import SwiftUI
 
 enum Page: String, CaseIterable, Identifiable {
     case overview = "Overview", cleanup = "Clean Up", languages = "Languages", apps = "Apps", leftovers = "Leftovers"
-    case grew = "What Grew", explorer = "Folder Sizes", duplicates = "Duplicates", hidden = "Hidden Files"
+    case grew = "What Grew", system = "System Data", explorer = "Folder Sizes", duplicates = "Duplicates", hidden = "Hidden Files"
     case background = "Background Items", maintenance = "Maintenance", settings = "Mac Settings", find = "Find", tools = "File Tools", info = "System Info", brew = "Homebrew", monitor = "Live Monitor", history = "History"
     var id: String { rawValue }
     var area: Area? { Area.allCases.first { $0.pages.contains(self) } }
@@ -22,7 +22,7 @@ enum Area: String, CaseIterable, Identifiable {
     var pages: [Page] {
         switch self {
         case .clear: [.cleanup, .apps, .leftovers, .duplicates, .languages, .background]
-        case .look: [.grew, .explorer, .find, .hidden, .monitor, .info]
+        case .look: [.grew, .explorer, .system, .find, .hidden, .monitor, .info]
         case .tune: [.maintenance, .settings, .brew, .tools]
         }
     }
@@ -83,6 +83,12 @@ struct Notice: Identifiable {
     /// Looking again behind results that are already on screen.
     @Published var isQuiet = false
     @Published var pastScans: [PastScan] = []
+    /// What fills the disk besides your own things. Read when asked, and kept until Sift closes.
+    @Published var systemData: SystemData?
+    @Published var macInstallers: [MacInstaller.Found] = []
+    @Published var isReadingSystem = false
+    @Published var systemStep = ""
+    var systemDate: Date?, systemTask: Task<Void, Never>?
     /// The days picked on What Grew, and which half of the answer is showing.
     @Published var grewFrom: Date?
     @Published var grewTo: Date?
@@ -440,6 +446,7 @@ struct Notice: Identifiable {
 
     /// Takes removed items out of the results without a full rescan.
     func forget(_ paths: [String]) {
+        macInstallers.removeAll { found in !FileManager.default.fileExists(atPath: found.path) }
         let gone = Set(paths)
         bloat?.apps.removeAll { gone.contains($0.path) }
         if let apps = bloat?.apps { for i in apps.indices { bloat?.apps[i].support.removeAll { gone.contains($0.path) } } }

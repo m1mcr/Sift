@@ -1006,6 +1006,12 @@ func hugeSizesDoNotOverflow() {
 
 @main struct Checks {
     static func main() async throws {
+        // Reads this Mac's own parts, without the home folders. Only looks.
+        if CommandLine.arguments.contains("--system") {
+            let start = Date(), data = await SystemData.read(access: ScanAccess(fullDiskAccess: false), leaving: ["people"])
+            for part in data?.parts ?? [] { print(part.name, part.size.map { "\($0 / 1_000_000) MB" } ?? "-") }
+            print("used", (data?.used ?? 0) / 1_000_000, "MB, not explained", (data?.unexplained ?? 0) / 1_000_000, "MB, took", Date().timeIntervalSince(start)); return
+        }
         try countsOnlyHiddenContent()
         try countsFlaggedFoldersAndHardLinksOnce()
         try unreadableFolderDoesNotCorruptTotals()

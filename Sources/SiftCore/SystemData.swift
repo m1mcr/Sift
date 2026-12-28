@@ -53,14 +53,17 @@ public struct SystemData: Equatable, Sendable {
         ("people", "Home folders", "Your files, and the data apps keep for you. Look and Clear go through these.", .you, ["/Users"]),
     ]
 
-    public static func read(access: ScanAccess) async -> SystemData? {
+    /// Going through every folder takes a while, so `leaving` can skip some when timing it.
+    public static func read(access: ScanAccess, leaving skipped: Set<String> = [], progress: @escaping @Sendable (String) -> Void = { _ in }) async -> SystemData? {
         var info = statfs()
         guard statfs("/System/Volumes/Data", &info) == 0 else { return nil }
         let device = withUnsafeBytes(of: info.f_mntfromname) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }.replacingOccurrences(of: "/dev/", with: "")
         async let listing = Command.run("/usr/sbin/diskutil", ["apfs", "list", "-plist"])
         async let copies = Command.run("/usr/bin/tmutil", ["listlocalsnapshots", "/"])
         let sizes = await withTaskGroup(of: (String, Int64).self) { group in
-            for folder in folders { group.addTask(priority: .utility) { (folder.id, Saved.sum(folder.paths.map { FileManager.default.fileExists(atPath: $0) ? DiskWalker.size(of: $0, access: access) : 0 })) } }
+            for folder in folders where !skipped.contains(folder.id) {
+                group.addTask(priority: .utility) { let size = Saved.sum(folder.paths.map { FileManager.default.fileExists(atPath: $0) ? DiskWalker.size(of: $0, access: access) : 0 }); progress(folder.name); return (folder.id, size) }
+            }
             return await group.reduce(into: [String: Int64]()) { $0[$1.0] = $1.1 }
         }
         guard let volumes = Self.volumes(Data(await listing.output.utf8), holding: device), !Task.isCancelled else { return nil }

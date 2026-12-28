@@ -52,6 +52,18 @@ public enum MacInstaller {
         return ids.prefix(max(0, Int(found))).compactMap { proc_pidpath($0, &name, 4096) > 0 ? String(cString: name) : nil }
     }
 
+    public struct Found: Identifiable, Equatable, Sendable {
+        public let path: String, name: String, size: Int64
+        /// Why it has to stay, or nil when it may go to the review.
+        public let refusal: String?
+        public var id: String { path }
+        public init(path: String, name: String, size: Int64, refusal: String?) { self.path = path; self.name = name; self.size = size; self.refusal = refusal }
+    }
+    public static func look(access: ScanAccess, home: String = NSHomeDirectory()) -> [Found] {
+        let safety = SafetyGuard(home: home)
+        return find(home: home).map { Found(path: $0, name: (($0 as NSString).lastPathComponent as NSString).deletingPathExtension, size: DiskWalker.size(of: $0, access: access), refusal: safety.refusal($0)) }
+    }
+
     /// The installers in the Applications folders, whether or not they may go.
     public static func find(home: String = NSHomeDirectory()) -> [String] {
         BloatScanner.findApps(home: home).filter { NSDictionary(contentsOfFile: $0 + "/Contents/Info.plist").flatMap { $0["CFBundleIdentifier"] as? String }.map(isFamily) ?? false }
