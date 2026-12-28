@@ -101,7 +101,7 @@ extension Model {
     /// Files under something Clean Up lists have changed, so just those things are measured again.
     func touched(_ paths: [String]) {
         guard isFresh, !isScanning, !isRemoving, deck == nil, request == nil, let clean else { return }
-        if paths.contains(where: { path in ["/Applications/", NSHomeDirectory() + "/Applications/"].contains { path.hasPrefix($0) && path.dropFirst($0.count).split(separator: "/").count <= 1 } }) { scanQuietly(); return }
+        if paths.contains(where: { path in ["/Applications/", NSHomeDirectory() + "/Applications/"].contains { path.hasPrefix($0) && AppFolders.isNews(path.dropFirst($0.count)) } }) { scanQuietly(); return }
         let hit = clean.filter { item in item.parts.contains { part in paths.contains { $0 == part.path || $0.hasPrefix(part.path + "/") } } }.prefix(12)
         guard !hit.isEmpty else { return }
         let access = access, started = scannedAt, began = ContinuousClock.now
@@ -152,5 +152,13 @@ extension Model {
             let all = Array(waiting); waiting = []
             if stream != nil, !all.isEmpty { act(all) }
         }
+    }
+}
+
+enum AppFolders {
+    /// Whether a change below an Applications folder means an app came or went, also in a folder of apps. Changes inside an app don't count.
+    static func isNews(_ path: Substring) -> Bool {
+        let parts = path.split(separator: "/")
+        return parts.count <= 3 && !parts.dropLast().contains { $0.hasSuffix(".app") }
     }
 }

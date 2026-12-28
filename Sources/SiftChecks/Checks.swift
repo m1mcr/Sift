@@ -115,7 +115,9 @@ func guardRefusesDangerousPaths() throws {
 
 func guardProtectsSystemApps() {
     expect(SafetyGuard().refusal("/Applications/Safari.app") != nil)
-    if FileManager.default.fileExists(atPath: "/Applications/Sift.app") { expect(SafetyGuard().refusal("/Applications/Sift.app") != nil) }
+    // Sift itself, also when it is kept in a folder of apps.
+    let folders = ((try? FileManager.default.contentsOfDirectory(atPath: "/Applications")) ?? []).filter { !$0.hasSuffix(".app") }.map { "/Applications/" + $0 }
+    for path in (["/Applications"] + folders).map({ $0 + "/Sift.app" }) where FileManager.default.fileExists(atPath: path) { expect(SafetyGuard().refusal(path) != nil) }
 }
 
 func trashThenPutBack() throws {
