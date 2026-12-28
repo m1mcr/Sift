@@ -37,7 +37,7 @@ extension Model {
         bloat = results.bloat; hidden = results.hidden; clean = results.clean
         // What someone ticked or unticked stays that way. Only things Sift hadn't seen start from the usual choice.
         chosen = Set(results.clean.filter { canClean($0) && (wasEmpty || !known.contains($0.id) ? $0.category.selectedByDefault : before.contains($0.id)) }.map(\.id))
-        scannedAt = results.started; shownDate = results.started; isFresh = true; worldIsOld = true; keepsChoices = true
+        scannedAt = results.started; shownDate = results.started; isFresh = true; knownApps = appsAtStart; worldIsOld = true; keepsChoices = true
         // Something removed while the scan was running may still be in what it found.
         let gone = history.filter { $0.date >= results.started && $0.languageFolders == nil && !FileManager.default.fileExists(atPath: $0.original) }.map(\.original)
         if gone.isEmpty { refreshDisk() } else { forget(gone) }
@@ -101,7 +101,10 @@ extension Model {
     /// Files under something Clean Up lists have changed, so just those things are measured again.
     func touched(_ paths: [String]) {
         guard isFresh, !isScanning, !isRemoving, deck == nil, request == nil, let clean else { return }
-        if paths.contains(where: { path in ["/Applications/", NSHomeDirectory() + "/Applications/"].contains { path.hasPrefix($0) && AppFolders.isNews(path.dropFirst($0.count)) } }) { scanQuietly(); return }
+        if paths.contains(where: { path in ["/Applications/", NSHomeDirectory() + "/Applications/"].contains { path.hasPrefix($0) && AppFolders.isNews(path.dropFirst($0.count)) } }) {
+            // Opening an app marks its folder as used, which is no reason to scan.
+            let now = AppFolders.all(); if now != knownApps { scanQuietly(); return }
+        }
         let hit = clean.filter { item in item.parts.contains { part in paths.contains { $0 == part.path || $0.hasPrefix(part.path + "/") } } }.prefix(12)
         guard !hit.isEmpty else { return }
         let access = access, started = scannedAt, began = ContinuousClock.now
@@ -156,6 +159,22 @@ extension Model {
 }
 
 enum AppFolders {
+    /// Every app and when it was last changed, down to a folder in a folder. Marking one as used changes neither.
+    static func all(in roots: [String] = ["/Applications", NSHomeDirectory() + "/Applications"]) -> [String: Date] {
+        let fm = FileManager.default; var found: [String: Date] = [:]
+        func look(_ folder: String, _ depth: Int) {
+            for name in (try? fm.contentsOfDirectory(atPath: folder)) ?? [] where !name.hasPrefix(".") {
+                let path = folder + "/" + name; var info = stat()
+                guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { continue }
+                if name.hasSuffix(".app") {
+                    if stat(path + "/Contents", &info) != 0 { _ = stat(path, &info) }
+                    found[path] = Date(timeIntervalSince1970: Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1e9)
+                } else if depth < 2 { look(path, depth + 1) }
+            }
+        }
+        for root in roots { look(root, 0) }
+        return found
+    }
     /// Whether a change below an Applications folder means an app came or went, also in a folder of apps. Changes inside an app don't count.
     static func isNews(_ path: Substring) -> Bool {
         let parts = path.split(separator: "/")

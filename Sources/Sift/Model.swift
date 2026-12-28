@@ -114,6 +114,9 @@ struct Notice: Identifiable {
     @Published var waiting: (() -> Void)?
     var held: Results?, keepsChoices = false
     @Published var keepsResults = UserDefaults.standard.object(forKey: "keepsResults") as? Bool ?? true { didSet { UserDefaults.standard.set(keepsResults, forKey: "keepsResults"); if !keepsResults { try? Saved.clear() } } }
+    /// The apps there were when the last finished scan began.
+    var knownApps: [String: Date] = [:]
+    private(set) var appsAtStart: [String: Date] = [:]
     private(set) lazy var watcher = Watcher { [weak self] in self?.touched($0) }
     /// Records whose files are still in the Trash. Checked to one side, since a slow disk would otherwise hold up the window.
     @Published private(set) var inTrash: Set<UUID> = []
@@ -277,6 +280,7 @@ struct Notice: Identifiable {
         begin()
     }
     private func begin() {
+        appsAtStart = AppFolders.all()
         refreshDisk()
         isScanning = true
         let started = Date()
