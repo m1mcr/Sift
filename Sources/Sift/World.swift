@@ -158,7 +158,7 @@ import SwiftUI
         if model.isHome {
             guard mesh == nil else { point(at: place); return }
             // A part of the strip opens the disk there, and the headline opens what it is about.
-            if stop == .answer { if let place { go(to: root.trail(to: place.id)?.last ?? root) }; return }
+            if stop == .answer { if let place { let id = place.id.replacingOccurrences(of: "strip:", with: ""); go(to: root.trail(to: id)?.last ?? root) }; return }
             guard let place else { if !picked.isEmpty { picked = [] } else if focus != Self.disk { up() }; return }
             if adds { if let at = picked.firstIndex(where: { $0.id == place.id }) { picked.remove(at: at) } else if pick(place) != nil { picked.append(place) }; return }
             // A folder or group opens. A single thing is picked up, and a second click looks inside it.
@@ -337,11 +337,12 @@ import SwiftUI
     /// The headline, in type made of the very grains it is about.
     private func answerRecipe(_ aspect: Double, _ count: Int) -> Recipe {
         var next = Recipe(kind: .figure)
-        let words = HomeText.figure(model), groups = root.children, main = groups.first { $0.id == HomeText.subject(model).rawValue } ?? Place(id: ShareKind.unsorted.rawValue, name: "Used", size: max(model.diskTotal - model.diskFree, 0), tone: .pale), rest = groups.filter { $0.id != main.id }
-        next.key = "\(words)/\(rest.map { "\($0.id):\($0.size)" })/\(aspect)/\(count)"
-        next.lit = pointed.map { [$0.id] } ?? []
+        let words = HomeText.figure(model), groups = root.children, main = groups.first { $0.id == HomeText.subject(model).rawValue } ?? Place(id: ShareKind.unsorted.rawValue, name: "Used", size: max(model.diskTotal - model.diskFree, 0), tone: .pale)
+        next.key = "\(words)/\(groups.map { "\($0.id):\($0.size)" })/\(aspect)/\(count)"
+        // Pointing at the headline's part of the strip lights both.
+        next.lit = pointed.map { [$0.id, WorldLayout.part(of: $0.id)] } ?? []
         next.isSifting = model.isScanning && !model.isQuiet
-        next.make = { Tableau(kind: .figure, key: words, spots: WorldLayout.answer(main, rest: rest, aspect: aspect, figure: Self.figure, strip: Self.band, count: count), words: [0: .init(text: words, grains: count * 3 / 5)]) }
+        next.make = { Tableau(kind: .figure, key: words, spots: WorldLayout.answer(main, disk: groups, aspect: aspect, figure: Self.figure, strip: Self.band, count: count), words: [0: .init(text: words, grains: count * 3 / 5)]) }
         return next
     }
 

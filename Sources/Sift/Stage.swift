@@ -176,7 +176,7 @@ final class Stage: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
     private var waiting = 0
 
     private func wake(_ seconds: Double = 0) {
-        until = max(until, CACurrentMediaTime() + seconds); needsFrame = true
+        until = isHidden ? 0 : max(until, CACurrentMediaTime() + seconds); needsFrame = true
         guard !isHidden || meter != nil, link?.isPaused == true else { return }
         last = 0; link?.isPaused = false
     }
@@ -206,7 +206,13 @@ final class Stage: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
             wake()
         }
     }
-    func setHidden(_ hidden: Bool) { post { [self] in isHidden = hidden; if hidden { if meter == nil { link?.isPaused = true } } else { wake(0.1) } } }
+    /// Out of sight, nothing moves: whatever was on its way has arrived by the time someone looks again.
+    func setHidden(_ hidden: Bool) {
+        post { [self] in
+            isHidden = hidden
+            if hidden { if let end = aim { eye = end; aim = nil; publish() }; until = 0; if meter == nil { link?.isPaused = true } } else { wake() }
+        }
+    }
     func setPace(_ new: Pace, rate top: Int) {
         post { [self] in
             pace = new; rate = max(top, 30)
@@ -257,7 +263,7 @@ final class Stage: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
     private func fly(to index: Int, at once: Bool = false) {
         steersAfter = false; if spots.indices.contains(index) { inside = spots[index].place.id }
         let end = home(for: index)
-        if once || isStill || eye.zoom <= 1 { eye = end; aim = nil } else { if aim == nil { aimed = CACurrentMediaTime() }; aim = end }
+        if once || isStill || isHidden || eye.zoom <= 1 { eye = end; aim = nil } else { if aim == nil { aimed = CACurrentMediaTime() }; aim = end }
         publish()
     }
     /// Goes back to where this picture belongs.
@@ -305,7 +311,7 @@ final class Stage: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
             if aim == nil { aimed = CACurrentMediaTime() }
             aim = View(x: from.x * part, y: from.y * part, zoom: zoom, midX: from.midX, midY: from.midY)
             steersAfter = true
-            if isStill, let end = aim { eye = end; aim = nil; publish(); steersAfter = false; steer() }
+            if isStill || isHidden, let end = aim { eye = end; aim = nil; publish(); steersAfter = false; steer() }
             wake(1)
         }
     }
@@ -399,8 +405,8 @@ final class Stage: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
             encoder.endEncoding()
         }
 
-        let isSettling = now - since < 0.30 && !isStill
-        letters.place(words(isSettling), dt, isStill: isStill, pixels: Double(view.pixels))
+        let isSettling = now - since < 0.30 && !isStill && !isHidden
+        letters.place(words(isSettling), dt, isStill: isStill || isHidden, pixels: Double(view.pixels))
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = texture; pass.colorAttachments[0].loadAction = .clear; pass.colorAttachments[0].storeAction = .store; pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
@@ -441,7 +447,7 @@ final class Stage: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
         for (index, spot) in spots.enumerated() where spot.box == nil {
             let at = screen(spot.x, spot.y), r = spot.radius * eye.zoom
             guard r > 7, r < 6000, Double(at.x) + r > 0, Double(at.x) - r < Double(bounds.width), Double(at.y) + r > 0, Double(at.y) - r < Double(bounds.height), discs.count < 200 else { continue }
-            let shift = leafOf[index].map { leaves[$0].shift } ?? .zero, arrived = isStill ? 1 : min(max((CACurrentMediaTime() - since - 0.18) / 0.4, 0), 1)
+            let shift = leafOf[index].map { leaves[$0].shift } ?? .zero, arrived = isStill || isHidden ? 1 : min(max((CACurrentMediaTime() - since - 0.18) / 0.4, 0), 1)
             discs.append(SIMD4(Float(at.x) + shift.x, Float(at.y) + shift.y, Float(r), Float((spot.grains > 0 ? 0.34 : 0.13) * arrived)))
         }
         guard !discs.isEmpty else { return }

@@ -177,19 +177,21 @@ private struct StripNames: View {
     let width: CGFloat
     var body: some View {
         GeometryReader { space in
-            let subject = HomeText.subject(model).rawValue, rest = world.root.children.filter { $0.id != subject }, parts = WorldLayout.strip(rest.map(\.size))
+            let groups = world.root.children, parts = WorldLayout.strip(groups.map(\.size))
             ZStack(alignment: .topLeading) {
-                ForEach(Array(zip(rest, parts)), id: \.0.id) { place, part in
-                    let w = width * part.width, isOn = hover.place?.id == place.id
+                ForEach(Array(zip(groups, parts)), id: \.0.id) { place, part in
+                    // A thin part's name ends where the part does, in the room its neighbour leaves.
+                    let w = width * part.width, isOn = hover.place?.id == place.id || hover.place?.id == WorldLayout.part(of: place.id), isThin = w < 80, isLast = place.id == groups.last?.id
+                    let showsName = !isThin || isLast || width * (parts.last?.width ?? 0) > 58
                     Button { world.clicked(place, adds: false, twice: true) } label: {
-                        VStack(alignment: .leading, spacing: 0) {
+                        VStack(alignment: isThin ? .trailing : .leading, spacing: 0) {
                             Spacer(minLength: 0)
-                            if w > 62 {
+                            if showsName || isOn {
                                 Text(place.name).font(.callout.weight(isOn ? .semibold : .regular)).foregroundStyle(isOn ? .white : Theme.soft)
                                 Text(bytes(place.size)).font(.callout).foregroundStyle(.white).monospacedDigit()
                             }
                         }
-                        .lineLimit(1).minimumScaleFactor(0.8).frame(width: max(w, 10), height: space.size.height, alignment: .bottomLeading).contentShape(Rectangle())
+                        .lineLimit(1).fixedSize(horizontal: isThin, vertical: false).frame(width: max(w, 10), height: space.size.height, alignment: isThin ? .bottomTrailing : .bottomLeading).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).offset(x: width * part.x).onHover { if $0 { world.point(at: place) } else if hover.place?.id == place.id { world.point(at: nil) } }
                     .help("\(place.name), \(bytes(place.size)). \(ShareKind(rawValue: place.id)?.meaning ?? "")")

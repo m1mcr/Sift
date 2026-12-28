@@ -85,7 +85,7 @@ struct DeckView: View {
             let isSmall = space.size.height < 400
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 24) {
-                    VStack(alignment: .leading, spacing: 0) { if let card = deck.current { face(card, isSmall) } else { end } }.frame(maxWidth: .infinity, alignment: .topLeading)
+                    VStack(alignment: .leading, spacing: 0) { if let card = deck.current { face(card, isSmall) } else { end } }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     // Throw it right to let it go, left to keep it.
                     if model.world.isOn { Color.clear.grainSlot(.world).frame(width: min(space.size.width * 0.36, 380)).padding(.bottom, 8) }
                 }
@@ -127,17 +127,20 @@ struct DeckView: View {
         HStack(spacing: 12) {
             Button { model.decide { $0.keep() } } label: { choice("Keep", "←", leads: true) }.buttonStyle(ChoiceStyle(goes: false))
             Button { model.decide { $0.letGo() } } label: { choice("Let go", "→", leads: false) }.buttonStyle(ChoiceStyle(goes: true)).disabled(stay != nil)
-            if let stay { Label(stay, systemImage: "lock.fill") } else if isGoing { Text("Already selected to go").foregroundStyle(Theme.soft) }
             Spacer(minLength: 0)
+        }
+        .fixedSize(horizontal: false, vertical: true).padding(.top, isSmall ? 12 : 26)
+        if let stay { Label(stay, systemImage: "lock.fill").padding(.top, 10) } else if isGoing { Text("Already selected to go").foregroundStyle(Theme.soft).padding(.top, 10) }
+        HStack(spacing: 10) {
             AskButton { model.askAbout(card) }.buttonStyle(.quiet)
             Button { Model.reveal(card.place) } label: { Image(systemName: "folder") }.buttonStyle(.quiet).help("Show in Finder").accessibilityLabel("Show in Finder")
             Button("Undo") { model.decide { $0.undo() } }.buttonStyle(.quiet).disabled(!deck.canUndo).keyboardShortcut("z")
         }
-        .padding(.top, isSmall ? 12 : 26)
+        .padding(.top, isSmall ? 8 : 16)
     }
 
     private func choice(_ name: String, _ key: String, leads: Bool) -> some View {
-        HStack(spacing: 10) { if leads { Text(key).accessibilityHidden(true) }; Text(name); if !leads { Text(key).accessibilityHidden(true) } }
+        HStack(spacing: 10) { if leads { Text(key).accessibilityHidden(true) }; Text(name); if !leads { Text(key).accessibilityHidden(true) } }.lineLimit(1).fixedSize()
     }
 
     private var end: some View {

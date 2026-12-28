@@ -117,14 +117,14 @@ enum Glyphs {
     nonisolated(unsafe) private static var known: [String: (points: [SIMD2<Float>], width: Double, height: Double, step: Double)] = [:]
     private static let lock = NSLock()
 
-    /// Fills a box of `width` by `height` around a point with the text, as large as fits, from its left edge.
+    /// Fills a box of `width` by `height` around a point with the text, as large as fits, from its bottom left corner.
     static func outline(_ text: String, x: Double, y: Double, _ width: Double, _ height: Double, grains: Int) -> Arrangement.Outline {
         lock.lock(); defer { lock.unlock() }
         let key = "\(grains)/\(text)", made = known[key] ?? make(text, grains)
         if known.count > 24 { known = [:] }
         known[key] = made
         guard made.width > 0, !made.points.isEmpty else { return Arrangement.Outline(points: [], radius: 0) }
-        let k = min(width / made.width, height / made.height), left = x - width / 2, top = y - made.height * k / 2
+        let k = min(width / made.width, height / made.height), left = x - width / 2, top = y + height / 2 - made.height * k
         return Arrangement.Outline(points: made.points.map { SIMD2(Float(left + Double($0.x) * k), Float(top + Double($0.y) * k)) }, radius: Float(made.step * k * 0.47))
     }
 
