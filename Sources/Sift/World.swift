@@ -33,13 +33,16 @@ import SwiftUI
     weak var view: StageView?
     /// The disk is only drawn where the Mac can do it, and only if you want it.
     static private(set) var canDraw = MTLCreateSystemDefaultDevice() != nil
-    /// At home, the answer comes first. The disk opens from it.
-    enum Stop: Equatable { case answer, disk }
-    @Published private(set) var stop = Stop.answer
+    /// At home, everything is rows. The same grains can be laid out as a map instead, wherever you are.
+    @Published private(set) var isMap = false
+    /// The first row shown, where there are more than fit.
+    @Published private(set) var first = 0
     @Published var isPlain = UserDefaults.standard.object(forKey: "plainView") as? Bool ?? NSWorkspace.shared.isVoiceOverEnabled {
         didSet { UserDefaults.standard.set(isPlain, forKey: "plainView"); if mesh != nil { weighMesh() } }
     }
     var isOn: Bool { Self.canDraw && !isPlain }
+    /// The map only exists where there are grains to draw it with.
+    var showsMap: Bool { isMap && isOn }
     /// Everything the pointer changes lives apart, so moving it redraws one line of text and nothing else.
     let hover = Hover()
 
@@ -149,27 +152,35 @@ import SwiftUI
 
     func go(to place: Place) {
         isSteering = false
-        if stop != .disk { stop = .disk }
         guard root.trail(to: place.id) != nil else { return }
-        if focus != place.id { focus = place.id; pointed = nil } else { view?.recentre() }
+        if focus != place.id { focus = place.id; pointed = nil; first = 0 } else { view?.recentre() }
         lookInside(place)
     }
     func up() { let trail = trail; if trail.count > 1 { go(to: trail[trail.count - 2]) } else { go(to: root) } }
-    func home() { mesh = nil; picked = []; isSteering = false; focus = Self.disk; pointed = nil; stop = .answer }
-    func openDisk() { go(to: root) }
+    func home() { mesh = nil; picked = []; isSteering = false; focus = Self.disk; pointed = nil; first = 0; isMap = false }
+    func openMap() { guard isOn, mesh == nil, !isMap else { return }; isSteering = false; pointed = nil; isMap = true; lookInside(here) }
+    func closeMap() { guard isMap else { return }; isSteering = false; pointed = nil; first = 0; isMap = false }
+    func openDisk() { go(to: root); openMap() }
+
+    /// How many rows there is room for, and which of them are showing. Counted from the space the rows themselves have.
+    nonisolated static let foot: CGFloat = 34
+    nonisolated static func slots(in height: Double) -> Int { max(Int(height / 34), 4) }
+    func shown(_ slots: Int) -> [Place] { let all = here.children, from = min(first, max(all.count - slots, 0)); return Array(all.dropFirst(from).prefix(slots)) }
+    func turn(_ by: Int, slots: Int) { let next = min(max(first + by, 0), max(here.children.count - slots, 0)); if next != first { first = next; pointed = nil } }
+    private var slots = 4
     /// One step back, or false when there is nothing left to undo here.
     func back() -> Bool {
         if mesh != nil { mesh = nil; return true }
         if !picked.isEmpty { picked = []; return true }
         if focus != Self.disk { up(); return true }
-        if stop == .disk { home(); return true }
+        if isMap { closeMap(); return true }
         return false
     }
     func zoom(_ factor: Double) { view?.step(factor) }
 
     /// The view tells the world where a hand has zoomed to.
     func steered(to id: String) {
-        guard stop == .disk, model.isHome || model.index != nil, let place = root.trail(to: id)?.last else { return }
+        guard isMap, model.isHome || model.index != nil, let place = root.trail(to: id)?.last else { return }
         isSteering = true
         if focus != id { focus = id }
         lookInside(place)
@@ -181,8 +192,6 @@ import SwiftUI
     func clicked(_ place: Place?, adds: Bool, twice: Bool) {
         if model.isHome {
             guard mesh == nil else { point(at: place); return }
-            // A part of the strip opens the disk there, and the headline opens what it is about.
-            if stop == .answer { if let place { let id = place.id.replacingOccurrences(of: "strip:", with: ""); go(to: root.trail(to: id)?.last ?? root) }; return }
             guard let place else { if !picked.isEmpty { picked = [] } else if focus != Self.disk { up() }; return }
             if adds { if let at = picked.firstIndex(where: { $0.id == place.id }) { picked.remove(at: at) } else if pick(place) != nil { picked.append(place) }; return }
             // A folder or group opens. A single thing is picked up, and a second click looks inside it.
@@ -197,11 +206,14 @@ import SwiftUI
     }
     /// The arrow keys walk what is around you, from left to right.
     func step(_ by: Int) {
-        let around = stop == .answer ? root.children : here.children, spots = view?.stage?.sight.spots ?? []
-        let at = Dictionary(spots.map { ($0.place.id, $0.x) }, uniquingKeysWith: { a, _ in a }), order = around.sorted { (at[$0.id] ?? 0) < (at[$1.id] ?? 0) }
+        let spots = isMap && isOn ? view?.stage?.sight.spots ?? [] : []
+        // On the map they go from left to right. As rows, down the list.
+        let at = Dictionary(spots.map { ($0.place.id, $0.x) }, uniquingKeysWith: { a, _ in a }), order = spots.isEmpty ? here.children : here.children.sorted { (at[$0.id] ?? 0) < (at[$1.id] ?? 0) }
         guard !order.isEmpty else { return }
         let now = order.firstIndex { $0.id == pointed?.id }
-        point(at: order[min(max((now ?? (by > 0 ? -1 : order.count)) + by, 0), order.count - 1)])
+        let next = min(max((now ?? (by > 0 ? first - 1 : order.count)) + by, 0), order.count - 1)
+        if !isMap, focus != Self.disk { if next < first { first = next } else if next >= first + slots { first = next - slots + 1 } }
+        point(at: order[next])
     }
 
     // MARK: From a place to something that can be removed
@@ -284,7 +296,7 @@ import SwiftUI
     }
 
     /// Something was really removed, so the disk comes back into view and shows where it went.
-    func finish() { mesh = nil; picked = []; pointed = nil; stop = .disk; focus = Self.disk; isSteering = false }
+    func finish() { mesh = nil; picked = []; pointed = nil; focus = Self.disk; first = 0; isSteering = false }
 
     /// Worked out once for each change, not each time something asks.
     private(set) var passing: [Mesh.Item] = []
@@ -372,7 +384,7 @@ import SwiftUI
         let aspect = max((Double(size.width / max(size.height, 1)) * 20).rounded() / 20, 0.3), count = Self.grains
         if let deck = model.deck { return deckRecipe(deck, aspect, count) }
         if model.isHome, let mesh { return sieveRecipe(mesh, aspect, count) }
-        if model.isHome, stop == .answer { return answerRecipe(aspect, count) }
+        if model.isHome, !isMap { return rowRecipe(size, aspect) }
         guard model.isHome || model.index != nil else {
             // Until a folder is measured, the last one stays on screen.
             if model.page == .explorer, model.isMeasuring, model.entries.isEmpty, let lastRecipe { return lastRecipe }
@@ -395,18 +407,16 @@ import SwiftUI
     }
     private var drawn: (root: Place, hash: Int)?, lastRecipe: Recipe?
 
-    /// Where the answer's parts sit in its space, from -1 at the top to 1 at the bottom. The words between them are real text.
-    nonisolated static let figure = (top: -1.0, height: 0.74), band = (top: 0.70, height: 0.22)
-
-    /// The headline, in type made of the very grains it is about.
-    private func answerRecipe(_ aspect: Double, _ count: Int) -> Recipe {
-        var next = Recipe(kind: .figure)
-        let words = HomeText.figure(model), groups = root.children, main = groups.first { $0.id == HomeText.subject(model).rawValue } ?? Place(id: ShareKind.unsorted.rawValue, name: "Used", size: max(model.diskTotal - model.diskFree, 0), tone: .pale)
-        next.key = "\(words)/\(groups.map { "\($0.id):\($0.size)" })/\(aspect)/\(count)"
-        // Pointing at the headline's part of the strip lights both.
-        next.lit = pointed.map { [$0.id, WorldLayout.part(of: $0.id)] } ?? []
+    /// The rows you see, as bars. Their names and figures are real text on either side.
+    private func rowRecipe(_ size: CGSize, _ aspect: Double) -> Recipe {
+        var next = Recipe(kind: .rows)
+        let isTop = focus == Self.disk, all = here.children, count = isTop ? max(all.count, 1) : Self.slots(in: size.height), trail = trail.map { Place(id: $0.id, name: $0.name, size: $0.size, tone: $0.tone) }
+        if !isTop { slots = count }
+        let places = isTop ? all : shown(count), most = all.map(\.size).max() ?? 0
+        next.key = "rows/\(focus)/\(places.map { "\($0.id):\($0.size):\($0.tone)" })/\(count)/\(most)/\(aspect)"
+        if !picked.isEmpty { next.lit = Set(picked.map(\.id)) } else if let pointed { next.lit = [pointed.id] }
         next.isSifting = model.isScanning && !model.isQuiet
-        next.make = { Tableau(kind: .figure, key: words, spots: WorldLayout.answer(main, disk: groups, aspect: aspect, figure: Self.figure, strip: Self.band, count: count), words: [0: .init(text: words, grains: count * 3 / 5)]) }
+        next.make = { let laid = WorldLayout.rows(places, trail: trail, slots: count, most: most, aspect: aspect); return Tableau(kind: .rows, spots: laid.spots, scale: laid.scale) }
         return next
     }
 

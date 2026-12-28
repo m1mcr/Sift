@@ -504,15 +504,6 @@ func grainsAddUpAndFit() {
         if sizes.contains(where: { $0 > 0 }) { expect(grains.reduce(0, +) == 500) }
         expect(zip(sizes, grains).allSatisfy { ($0 > 0) == ($1 > 0) })
     }
-    let counts = [24, 61, 255, 126, 5, 29]
-    for size in [CGSize(width: 740, height: 230), CGSize(width: 1020, height: 420)] {
-        let clusters = FieldLayout.clusters(counts, in: size).clusters
-        expect(clusters.allSatisfy { $0.slot.minX >= -0.5 && $0.slot.maxX <= size.width + 0.5 && $0.centre.y - $0.radius >= -0.5 })
-        expect(zip(clusters, clusters.dropFirst()).allSatisfy { $0.slot.maxX <= $1.slot.minX + 0.01 })
-        let strip = FieldLayout.strip(counts, in: CGSize(width: size.width, height: 44), rows: 5)
-        expect(strip.points.map(\.count) == counts)
-        expect(strip.points.joined().allSatisfy { $0.x >= 0 && $0.x <= size.width && $0.y >= 0 && $0.y <= 44 })
-    }
 }
 
 func oneAtATimeIsCareful() {
@@ -962,7 +953,7 @@ func shapesKeepEveryGrain() {
     expect(open.dots.allSatisfy { $0.x.isFinite && $0.y.isFinite && $0.r > 0 })
 }
 
-/// The headline, the strip and the cards each keep to their own room, and a new shape leaves nothing of the old one behind.
+/// The strip and the cards each keep to their own room, and a new shape leaves nothing of the old one behind.
 func surfaceNeverOverlaps() {
     let groups = [("Clean Up", 17), ("Apps", 44), ("Other hidden", 43), ("Everything else", 119), ("Trash", 0), ("Free", 14)].map { Place(id: $0.0, name: $0.0, size: Int64($0.1) * 1_000_000_000, tone: .mid) }
     for sizes in [groups.map(\.size), [1], [0, 0, 0], [Int64.max / 4, 1, 1, 1], Array(repeating: 5, count: 7)] {
@@ -971,13 +962,8 @@ func surfaceNeverOverlaps() {
         expect(zip(parts, parts.dropFirst()).allSatisfy { $0.x + $0.width <= $1.x + 0.0001 })
     }
     for aspect in [1.0, 1.4, 2.2] {
-        let figure = (top: -0.9, height: 0.6), band = (top: 0.6, height: 0.2)
-        let answer = WorldLayout.answer(groups[0], disk: groups, aspect: aspect, figure: figure, strip: band, count: 12_000)
-        expect(Set(answer.map(\.place.id)).count == answer.count)
-        for spot in answer where spot.grains > 0 {
-            guard let box = spot.box else { expect(false); continue }
-            expect(abs(spot.x) + box.width / 2 <= aspect + 0.001 && abs(spot.y) + box.height / 2 <= 1.001)
-        }
+        // Rows, a card and the rows again: each takes the grains of the last.
+        let answer = WorldLayout.rows(groups, trail: [Place(id: "disk", name: "", size: 0, tone: .dim)], slots: groups.count, aspect: aspect).spots
         // Quick changes, one on top of another: at the end only the last shape's grains are left.
         let card = WorldLayout.one(groups[0], next: Array(groups[1...3]), kept: [groups[4]], going: [groups[5]], aspect: aspect, count: 6_000)
         let queue = WorldLayout.one(groups[0], next: (0..<12).map { Place(id: "n\($0)", name: "", size: 9, tone: .mid) }, kept: [], going: [], aspect: aspect, count: 6_000).filter { $0.place.id.hasPrefix("n") }
@@ -1017,6 +1003,7 @@ func hugeSizesDoNotOverflow() {
         try unreadableFolderDoesNotCorruptTotals()
         try await limitedAccessSkipsProtectedFolders()
         judgesApps()
+        rowsKeepToScale()
         runningAppsAreNotCalledUnused()
         leftoverMatchingIsCautious()
         missingProgramDetection()
@@ -1065,4 +1052,19 @@ func hugeSizesDoNotOverflow() {
         print(failures == 0 ? "All 50 checks passed" : "\(failures) expectations failed")
         exit(failures == 0 ? 0 : 1)
     }
+}
+
+/// The bars on Home: same scale for all, never off the edge, and the same names as the map.
+func rowsKeepToScale() {
+    let trail = [Place(id: "disk", name: "", size: 0, tone: .dim), Place(id: "Apps", name: "", size: 0, tone: .dim)]
+    for (sizes, aspect) in [([100, 50, 25, 0, 1], 9.0), ([1], 0.3), ([Int64.max / 4, 5], 40), ([], 3), ([0, 0], 2)] as [([Int64], Double)] {
+        let places = sizes.enumerated().map { Place(id: "p\($0)", name: "", size: $1, tone: .pale) }, laid = WorldLayout.rows(places, trail: trail, slots: 6, aspect: aspect), bars = laid.spots.filter { $0.grains > 0 }
+        expect(bars.map(\.place.id) == places.map(\.id)); expect(laid.scale > 0)
+        for bar in bars { expect(bar.x - bar.box!.width / 2 >= -aspect - 1e-6 && bar.x + bar.box!.width / 2 <= aspect + 1e-6 || aspect < 0.5); expect(abs(bar.y) < 1); expect(bar.grains % WorldLayout.deep == 0) }
+        expect(laid.spots[bars.isEmpty ? 1 : bars[0].parent!].place.id == "Apps" || bars.isEmpty)
+    }
+    let laid = WorldLayout.rows([Place(id: "a", name: "", size: 100, tone: .pale), Place(id: "b", name: "", size: 50, tone: .pale)], trail: [trail[0]], slots: 2, aspect: 9).spots.filter { $0.grains > 0 }
+    expect(abs(Double(laid[1].grains) / Double(laid[0].grains) - 0.5) < 0.05)
+    // A later part of a long list keeps the scale of the whole.
+    expect(WorldLayout.rows([Place(id: "b", name: "", size: 50, tone: .pale)], trail: trail, slots: 2, most: 100, aspect: 9).spots.last!.grains == laid[1].grains)
 }

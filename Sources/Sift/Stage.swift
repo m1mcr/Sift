@@ -5,7 +5,7 @@ import SiftField
 
 /// What a screen wants the grains to be.
 struct Tableau: Equatable, Sendable {
-    enum Kind: Equatable, Sendable { case figure, bars, disk, sieve, one, list, layers, rest }
+    enum Kind: Equatable, Sendable { case figure, bars, rows, disk, sieve, one, list, layers, rest }
     var kind = Kind.rest
     /// Changes whenever anything in the shape does. The shape itself is worked out to one side.
     var key = ""
@@ -451,7 +451,7 @@ final class Stage: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
 
     /// Soft ground under each pile, so that it sits on something.
     private func ground(_ encoder: MTLRenderCommandEncoder, _ view: inout Eye) {
-        guard picture.kind != .layers, picture.kind != .rest else { return }
+        guard picture.kind != .layers, picture.kind != .rows, picture.kind != .rest else { return }
         var discs: [SIMD4<Float>] = []
         for (index, spot) in spots.enumerated() where spot.box == nil {
             let at = screen(spot.x, spot.y), r = spot.radius * eye.zoom

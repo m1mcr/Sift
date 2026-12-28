@@ -96,7 +96,7 @@ struct DeckView: View {
                 HStack(spacing: 24) {
                     VStack(alignment: .leading, spacing: 0) { if let card = deck.current { face(card, isSmall, large) } else { end(large) } }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     // Throw it right to let it go, left to keep it.
-                    if model.world.isOn { Color.clear.grainSlot(.world).frame(width: min(space.size.width * 0.4, 680)).padding(.bottom, 8) }
+                    if model.world.isOn { Color.clear.grainSlot().frame(width: min(space.size.width * 0.4, 680)).padding(.bottom, 8) }
                 }
                 Spacer(minLength: 10)
                 HStack(spacing: 16) {

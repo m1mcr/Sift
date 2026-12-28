@@ -11,23 +11,6 @@ extension WorldLayout {
         return shares.map { share in let w = share / whole * room; defer { x += w + gap }; return (x, w) }
     }
 
-    /// The headline as grains, with the whole disk as a strip along the bottom.
-    /// The headline is the first spot, and takes its grains from its own place, so opening the disk pours it back where it came from.
-    public static func answer(_ headline: Place, disk: [Place], aspect: Double, figure: (top: Double, height: Double), strip band: (top: Double, height: Double), count: Int) -> [Spot] {
-        let wide = aspect * 2
-        var spots = [Spot(place: headline, x: 0, y: figure.top + figure.height / 2, radius: aspect, box: (wide, figure.height), parent: nil, depth: 1, grains: count * 3 / 5)]
-        let parts = strip(disk.map(\.size)), grains = DiskShares.grains(for: disk.map { max($0.size, 1) }, of: max(count * 2 / 5, disk.count))
-        for ((one, segment), n) in zip(zip(disk, parts), grains) {
-            // The headline already has this name, so its part of the strip goes by another.
-            let place = one.id == headline.id ? Place(id: part(of: one.id), name: one.name, size: one.size, tone: one.tone) : one
-            let w = segment.width * wide
-            spots.append(Spot(place: place, x: -aspect + segment.x * wide + w / 2, y: band.top + band.height / 2, radius: w / 2, box: (w, band.height), parent: nil, depth: 1, grains: n))
-        }
-        return spots
-    }
-
-    public static func part(of id: String) -> String { "strip:" + id }
-
     /// One thing in the middle, what comes next above it, and what was decided to either side: kept on the left, going on the right.
     public static func one(_ current: Place?, next: [Place], kept: [Place], going: [Place], aspect: Double, count: Int) -> [Spot] {
         var spots: [Spot] = []
