@@ -53,7 +53,7 @@ struct WorldHome: View {
                     ZStack(alignment: .top) {
                         Color.clear.grainSlot(.world).padding(.horizontal, 32).padding(.vertical, 8)
                         if world.mesh == nil, model.found != nil { ZoomButtons(world: world).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(.trailing, 28).padding(.bottom, 10) }
-                        if world.mesh != nil { MeshLine().padding(.horizontal, 32).padding(.vertical, 8).allowsHitTesting(false) }
+                        if world.mesh != nil { MeshLine(world: world, level: world.level).padding(.horizontal, 32).padding(.vertical, 8) }
                     }
                     if world.mesh != nil { MeshPanel(world: world).frame(width: 268) }
                 }
@@ -100,7 +100,7 @@ struct WorldHome: View {
             Spacer(minLength: 8)
             Button("Done") { world.mesh = nil }.buttonStyle(.quiet).help("Back to your disk (Esc)")
         }
-        Text("Out of \(bytes(world.items.reduce(0) { $0 + $1.size })) on the sieve, apps included. Drag anything across the line to decide it yourself. Nothing moves until you confirm the review.").monospacedDigit().foregroundStyle(Theme.soft).lineLimit(2)
+        Text(world.mesh?.aim != nil ? AimPanel.story(world) : "Out of \(bytes(world.items.reduce(0) { $0 + $1.size })) on the sieve, apps included. Drag anything across the line to decide it yourself. Nothing moves until you confirm the review.").monospacedDigit().foregroundStyle(Theme.soft).lineLimit(2)
     }
 }
 
@@ -157,6 +157,7 @@ private struct AnswerView: View {
             else if model.found == nil { Button("Scan this Mac") { model.scan() }.buttonStyle(.main).lit(model.spot == "scan").disabled(model.isRestoring) }
             else {
                 Button("Go Through It") { model.open(.cleanup); model.startDeck() }.buttonStyle(.main).disabled((model.clean ?? []).isEmpty).help("One thing at a time: keep it or let it go (⌘D). Nothing moves until you review it.")
+                Button("Free Up Space") { world.openAim() }.buttonStyle(.quiet).lit(model.spot == "aim").help("Say how much you need, and see the safest way to get it (⌘U)")
                 Button("Choose What Goes") { world.openMesh() }.buttonStyle(.quiet).lit(model.spot == "mesh").help("Set a sieve by size, age, label and kind (⌘E). Nothing moves until you review it.")
                 Button("See Your Disk") { world.openDisk() }.buttonStyle(.quiet).help("Everything on it, as grains (↓)")
                 Button { model.scan() } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.quiet).lit(model.spot == "scan").disabled(model.isQuiet).help("Scan again (⌘R)").accessibilityLabel("Scan again")
@@ -283,7 +284,7 @@ struct MeshList: View {
     @ObservedObject var model: Model
     @ObservedObject var world: World
     var body: some View {
-        let mesh = world.mesh ?? Mesh(), passing = world.passing, ids = Set(passing.map(\.id)), items = world.items.sorted { $0.size > $1.size }
+        let passing = world.passing
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
@@ -291,24 +292,28 @@ struct MeshList: View {
                     Spacer(minLength: 8)
                     Button("Done") { world.mesh = nil }.buttonStyle(.quiet).help("Back (Esc)")
                 }
-                Text("Set the sieve, or tick things yourself. Nothing moves until you confirm the review.").foregroundStyle(Theme.soft)
+                Text(world.mesh?.aim != nil ? AimPanel.story(world) : "Set the sieve, or tick things yourself. Nothing moves until you confirm the review.").foregroundStyle(Theme.soft)
             }
             .padding(.horizontal, 32).padding(.top, 8).padding(.bottom, 14).environment(\.colorScheme, .dark)
             HStack(spacing: 24) {
-                List {
-                    section("Would go", items.filter { ids.contains($0.id) }, mesh)
-                    section("Stays", items.filter { !ids.contains($0.id) }, mesh)
-                }
-                .quietList().padding(.top, 10).background(Theme.surface)
+                MeshRowList(world: world, rows: world.rows)
                 MeshPanel(world: world).frame(width: 268).padding(.bottom, 18).environment(\.colorScheme, .dark)
             }
         }
     }
-    @ViewBuilder private func section(_ title: String, _ items: [Mesh.Item], _ mesh: Mesh) -> some View {
+}
+
+private struct MeshRowList: View {
+    let world: World
+    @ObservedObject var rows: MeshRows
+    var body: some View {
+        List { section("Would go", rows.going); section("Stays", rows.staying) }.quietList().padding(.top, 10).background(Theme.surface)
+    }
+    @ViewBuilder private func section(_ title: String, _ items: [MeshRows.Row]) -> some View {
         if !items.isEmpty {
             Section("\(title) (\(items.count))") {
-                ForEach(items) { item in
-                    let answer = mesh.answer(item), goes = answer == .passes
+                ForEach(items) { row in
+                    let item = row.item, answer = row.answer, goes = answer == .passes
                     let why = switch answer { case .passes: item.detail; case .held(let why): why; case .locked(let why): why }
                     Toggle(isOn: Binding { goes } set: { if $0 { world.mesh?.add(item) } else { world.mesh?.keep(item) } }) {
                         HStack(spacing: 10) {
@@ -327,9 +332,37 @@ struct MeshList: View {
 
 /// The mesh itself: a taut row of holes that everything has to get past.
 private struct MeshLine: View {
+    @ObservedObject var world: World
+    @ObservedObject var level: Level
     var body: some View {
+        let line = level.held ?? world.line
+        ZStack(alignment: .topLeading) {
+            row(line).allowsHitTesting(false)
+            if world.mesh?.aim != nil { GeometryReader { space in handle(line, space.size) } }
+        }
+    }
+
+    /// Pull it up and more has to go. It follows the finger, and the grains follow it.
+    private func handle(_ line: Double, _ size: CGSize) -> some View {
+        let y = size.height * (1 + line) / 2
+        return HStack(spacing: 7) {
+            Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.bold))
+            Text(bytes(world.mesh?.aim?.target ?? 0)).font(Theme.display(15)).monospacedDigit().fixedSize()
+        }
+        .foregroundStyle(Theme.ink).padding(.horizontal, 12).frame(height: 30).background(Theme.citron, in: Capsule())
+        .frame(width: size.width, height: 38).contentShape(Rectangle())
+        .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("level")).onChanged { drag in
+            let at = min(max(Double(drag.location.y / max(size.height, 1)) * 2 - 1, World.level(1)), World.level(0)), next = world.amount(at: at)
+            level.held = at
+            if next != world.mesh?.aim?.target { NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now); world.aim(for: next) }
+        }.onEnded { _ in level.held = nil })
+        .offset(y: y - 19).frame(width: size.width, height: size.height, alignment: .top).coordinateSpace(.named("level"))
+        .help("Drag up for more, down for less").accessibilityHidden(true)
+    }
+
+    private func row(_ line: Double) -> some View {
         Canvas { space, size in
-            let y = size.height * (1 + World.meshLine) / 2, step: CGFloat = 13
+            let y = size.height * (1 + line) / 2, step: CGFloat = 13
             for i in 0...Int(size.width / step) {
                 let hole = CGRect(x: CGFloat(i) * step, y: y - 3, width: 6, height: 6)
                 space.stroke(Path(ellipseIn: hole), with: .color(Theme.grain.opacity(0.9)), lineWidth: 1.4)
@@ -351,7 +384,7 @@ private struct MeshPanel: View {
         let mesh = world.mesh ?? Mesh(), passing = world.passing
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                if mesh.aim != nil { AimPanel(world: world) } else { VStack(alignment: .leading, spacing: 16) {
                     part("Size", mesh.smallest == 0 ? "Any size" : "\(bytes(mesh.smallest)) or more") {
                         GrainSlider(count: Self.sizes.count, at: Self.sizes.firstIndex(of: mesh.smallest) ?? 0, name: "Smallest size", value: mesh.smallest == 0 ? "Any size" : bytes(mesh.smallest)) { world.mesh?.smallest = Self.sizes[$0] }
                     }
@@ -369,7 +402,7 @@ private struct MeshPanel: View {
                     }
                     if !mesh.kept.isEmpty || !mesh.added.isEmpty { Button("Forget what I dragged") { world.mesh?.forgetHands() }.buttonStyle(.quiet) }
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, 6) }
             }
             .scrollBounceBehavior(.basedOnSize).scrollIndicators(.never)
             Label("macOS and locked items never pass", systemImage: "lock.fill").font(.callout).foregroundStyle(Theme.soft).lineLimit(1).minimumScaleFactor(0.85).padding(.top, 8)
@@ -387,6 +420,80 @@ private struct MeshPanel: View {
     }
     private func tick(_ name: String, _ isOn: Bool, _ set: @escaping (Bool) -> Void) -> some View {
         Toggle(isOn: Binding { isOn } set: { set($0) }) { Text(name) }.toggleStyle(GrainTick())
+    }
+}
+
+/// How much is needed, where it would come from, and what that leaves out.
+struct AimPanel: View {
+    @ObservedObject var world: World
+    var body: some View {
+        let aim = world.mesh?.aim ?? .init(target: 0), plan = world.plan?.plan, byHand = world.plan?.byHand ?? 0, stops = world.stops, most = stops.last ?? 0
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("I need").fontWeight(.semibold)
+                AmountField(world: world, draft: world.draft)
+                GrainSlider(count: max(stops.count, 2), at: stops.lastIndex { $0 <= aim.target } ?? 0, name: "Amount to free up", value: bytes(aim.target)) { if stops.indices.contains($0) { world.aim(for: stops[$0]) } }
+                Text(most == 0 ? "Nothing here can go safely" : "Up to \(bytes(most)) can go this way").font(.callout).monospacedDigit().foregroundStyle(Theme.soft)
+            }
+            VStack(alignment: .leading, spacing: 7) {
+                Text("Where it comes from").fontWeight(.semibold)
+                ForEach(Goal.Step.allCases.filter(aim.allows.contains), id: \.self) { step in line(step.title, plan?.steps[step] ?? 0) }
+                if byHand > 0 { line("Added by you", byHand) }
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach([Goal.Step.spent, .appData], id: \.self) { step in
+                    Toggle(isOn: Binding { aim.allows.contains(step) } set: { if $0 { world.mesh?.aim?.allows.insert(step) } else { world.mesh?.aim?.allows.remove(step) } }) {
+                        VStack(alignment: .leading, spacing: 1) { Text(step == .spent ? "Old installers too" : "App data too"); Text(Self.catch(step, plan)).font(.callout).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true) }
+                    }
+                    .toggleStyle(GrainTick())
+                }
+            }
+            Text("Apps and your other files are never picked for you. Drag or tick one if you want it to go.").font(.callout).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
+            if world.mesh?.kept.isEmpty == false || world.mesh?.added.isEmpty == false { Button("Forget what I moved") { world.mesh?.forgetHands() }.buttonStyle(.quiet) }
+        }
+        .padding(.vertical, 6)
+    }
+
+    private func line(_ name: String, _ size: Int64) -> some View {
+        HStack(alignment: .firstTextBaseline) { Text(name).lineLimit(2).fixedSize(horizontal: false, vertical: true); Spacer(minLength: 8); Text(size == 0 ? "None" : bytes(size)).monospacedDigit().fixedSize() }
+            .foregroundStyle(size == 0 ? Theme.soft : .white).accessibilityElement(children: .combine)
+    }
+    /// What saying yes could cost, and what it could give.
+    private static func `catch`(_ step: Goal.Step, _ plan: Goal.Plan?) -> String {
+        let could = plan?.couldAdd[step] ?? 0
+        return (could > 0 ? "Could add \(bytes(could)). " : "") + (step == .spent ? "A disk image can hold your own files, so check each one." : "Apps may lose settings or sign you out.")
+    }
+    /// The whole answer in one line, with the bad news first.
+    @MainActor static func story(_ world: World) -> String {
+        guard let aim = world.mesh?.aim, aim.target > 0 else { return "Pull the level up, or type how much space you need." }
+        let total = world.passingFiles.reduce(Int64(0)) { Goal.add($0, $1.size) }
+        if total < aim.target { return "That's \(bytes(aim.target - total)) short of \(bytes(aim.target)). \(world.plan?.plan.couldAdd.values.contains { $0 > 0 } == true ? "See what else could help on the right." : "Nothing else here is safe for Sift to pick.")" }
+        return "Enough for \(bytes(aim.target)), safest first. The space comes back once you empty the Trash."
+    }
+}
+
+/// What is being typed, before it means anything.
+@MainActor final class Draft: ObservableObject { @Published var text = ""; @Published var isWrong = false }
+
+private struct AmountField: View {
+    @ObservedObject var world: World
+    @ObservedObject var draft: Draft
+    @FocusState private var isFocused: Bool
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            TextField("Amount", text: Binding { isFocused ? draft.text : bytes(world.mesh?.aim?.target ?? 0) } set: { if isFocused { draft.text = $0; draft.isWrong = false } }, prompt: Text("20 GB"))
+                .textFieldStyle(.plain).font(Theme.display(26)).monospacedDigit().focused($isFocused).labelsHidden()
+                .padding(.horizontal, 10).padding(.vertical, 6).background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(draft.isWrong ? .orange : isFocused ? Theme.citron : .clear, lineWidth: 1.5) }
+                .onChange(of: isFocused) { _, isOn in if isOn { draft.text = bytes(world.mesh?.aim?.target ?? 0) } else { take() } }
+                .onSubmit { take(); if !draft.isWrong { isFocused = false } }
+                .accessibilityLabel("Amount to free up").accessibilityHint("Such as 20 GB or 500 MB")
+            if draft.isWrong { Text("Type an amount, such as 20 GB").font(.callout).foregroundStyle(.orange) }
+        }
+    }
+    private func take() {
+        guard draft.text != bytes(world.mesh?.aim?.target ?? 0) else { draft.isWrong = false; return }
+        if let amount = Goal.amount(draft.text) { draft.isWrong = false; world.aim(for: amount) } else { draft.isWrong = isFocused }
     }
 }
 
@@ -450,8 +557,8 @@ private struct WorldCard: View {
     }
 
     @ViewBuilder private var meshed: some View {
-        if let place = world.pointed, let item = world.items.first(where: { $0.id == place.id }), let mesh = world.mesh {
-            let answer = mesh.answer(item)
+        if let place = world.pointed, let item = world.items.first(where: { $0.id == place.id }) {
+            let answer = world.answer(item)
             Text(item.name).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
             Text(bytes(item.size)).monospacedDigit().foregroundStyle(Theme.soft).fixedSize()
             SafetyBadge(advice: item.advice)

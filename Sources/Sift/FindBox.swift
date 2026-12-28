@@ -28,6 +28,7 @@ struct Destination: Identifiable {
             Destination(title: "Scan This Mac", page: .overview, detail: "Home", words: "rescan again refresh", spot: "scan"),
             Destination(title: "Quick Sweep", page: .overview, detail: "Home", words: "clean one go", spot: "quick"),
             Destination(title: "Full Sweep", page: .overview, detail: "Home", words: "clean one go deep", spot: "full"),
+            Destination(title: "Free Up Space", page: .overview, detail: "Home", words: "need amount gb target goal level make room low storage", spot: "aim"),
             Destination(title: "Choose What Goes", page: .overview, detail: "Home", words: "mesh sieve filter size age old large", spot: "mesh"),
             Destination(title: "Open Trash", page: .history, detail: "History", words: "bin"),
             Destination(title: "Clean Up, one at a time", page: .cleanup, detail: "Clean Up", words: "keep let go decide cards", unfold: .deck),

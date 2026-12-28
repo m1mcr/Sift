@@ -57,6 +57,7 @@ struct SiftApp: App {
                     Divider()
                     SweepButtons(model: model)
                     Divider()
+                    Button("Free Up Space") { model.needSpace() }.disabled(model.clean == nil).keyboardShortcut("u")
                     Button("Choose What Goes") { model.setMesh() }.disabled(model.clean == nil).keyboardShortcut("e")
                     Button("Choose One at a Time") { model.startDeck() }.keyboardShortcut("d")
                     Divider()

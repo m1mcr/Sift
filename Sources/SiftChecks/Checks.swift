@@ -803,6 +803,69 @@ func systemDataAddsUp() async throws {
     for a in paths { for b in paths where a != b { expect(!b.hasPrefix(a + "/")) } }
 }
 
+/// The quick sorting has to say exactly what a slow and obvious one does, whatever overlaps.
+func quickSortingMatchesTheSlowOne() {
+    var seed: UInt64 = 42; func random(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int((seed >> 33) % UInt64(n)) }
+    func holds(_ outer: String, _ inner: String) -> Bool { inner == outer || inner.hasPrefix(outer + "/") }
+    func touch(_ a: Mesh.Item, _ b: Mesh.Item) -> Bool { a.parts.contains { p in b.parts.contains { holds(p.path, $0.path) || holds($0.path, p.path) } } }
+    for round in 0..<400 {
+        let items = (0..<(1 + random(14))).map { i in
+            Mesh.Item(id: "\(i)", name: "", kind: random(5) == 0 ? .apps : .junk, detail: random(4) == 0 ? CleanCategory.installers.rawValue : "x", advice: [.rebuildable, .rebuildable, .appData, .personal, .system][random(5)],
+                      parts: (0..<(1 + random(2))).map { n in RemovalItem(path: "/r" + (0..<(1 + random(3))).map { _ in "/" + ["a", "b", "ab"][random(3)] }.joined() + (n == 0 ? "" : "/n\(i)"), size: Int64(random(9))) }, lock: random(7) == 0 ? "no" : nil)
+        }
+        var mesh = Mesh(); mesh.kinds = Set(Mesh.Kind.allCases); mesh.labels = Set(Mesh.choices)
+        if round % 2 == 0 { mesh.aim = .init(target: Int64(random(40)), allows: [[.rebuilt], Set(Goal.Step.allCases), []][random(3)]) }
+        for item in items { if random(6) == 0 { mesh.add(item) } else if random(6) == 0 { mesh.keep(item) } }
+        // The files, by comparing every path with every other.
+        let sorted = mesh.sorted(Shelf(items)), all = sorted.passing.flatMap(\.parts), stays = zip(items, sorted.answers).filter { if case .locked = $1 { true } else { mesh.kept.contains($0.id) } }.flatMap(\.0.parts)
+        var seen = Set<String>()
+        let slow = all.filter { part in seen.insert(part.path).inserted && !all.contains { $0.path != part.path && holds($0.path, part.path) } }.filter { part in !stays.contains { holds($0.path, part.path) || holds(part.path, $0.path) } }
+        expect(sorted.files.map(\.path) == slow.map(\.path))
+        // The plan, one thing at a time.
+        if let aim = mesh.aim, let plan = sorted.plan {
+            let hands = mesh.kept.union(mesh.added); var taken = items.filter { hands.contains($0.id) || $0.lock != nil || $0.advice == .system }, chosen: [String] = [], total: Int64 = 0
+            for step in Goal.Step.allCases where aim.allows.contains(step) {
+                var left = items.filter { Goal.step(for: $0) == step && $0.size > 0 }.sorted { $0.size != $1.size ? $0.size > $1.size : $0.id < $1.id }
+                while total < plan.target {
+                    left.removeAll { item in taken.contains { $0.id == item.id || touch($0, item) } }
+                    guard let first = left.first else { break }
+                    let next = left.last { $0.size >= plan.target - total } ?? first
+                    chosen.append(next.id); total += next.size; taken.append(next)
+                }
+            }
+            expect(plan.chosen.map(\.id) == chosen && plan.total == total)
+        }
+    }
+}
+
+func anAmountWorksThroughTheSieve() {
+    let M: Int64 = 1_000_000
+    func item(_ id: String, _ size: Int64, _ advice: Advice, _ kind: Mesh.Kind = .junk, lock: String? = nil, path: String? = nil) -> Mesh.Item { Mesh.Item(id: id, name: id, kind: kind, detail: "x", advice: advice, parts: [RemovalItem(path: path ?? "/t/" + id, size: size)], lock: lock) }
+    let items = [item("a", 500 * M, .rebuildable), item("b", 300 * M, .rebuildable), item("c", 100 * M, .rebuildable), item("d", 900 * M, .appData), item("mine", 5000 * M, .personal), item("app", 7000 * M, .app, .apps), item("mac", 9000 * M, .system), item("shut", 8000 * M, .rebuildable, lock: "Open")]
+    var mesh = Mesh(); mesh.aim = .init(target: 350 * M)
+    func ids() -> Set<String> { Set(mesh.passing(items).map(\.id)) }
+    func total() -> Int64 { mesh.files(from: items).reduce(0) { $0 + $1.size } }
+    expect(ids() == ["a"] && total() == 500 * M)
+    mesh.aim?.target = 100_000 * M
+    expect(ids() == ["a", "b", "c"])
+    mesh.aim?.allows = [.rebuilt, .appData]
+    expect(ids() == ["a", "b", "c", "d"])
+    // Kept things stay out, and something added by hand counts towards the amount.
+    mesh.aim = .init(target: 350 * M); mesh.keep(items[0])
+    expect(ids() == ["b", "c"])
+    mesh.forgetHands(); expect(mesh.add(items[4]))
+    expect(ids() == ["mine"] && mesh.plan(items)?.byHand == 5000 * M)
+    expect(!mesh.add(items[6]) && !mesh.add(items[7]))
+    mesh.aim?.target = 0; mesh.forgetHands()
+    expect(ids().isEmpty && total() == 0)
+    for i in [4, 5, 6, 7] { mesh.aim = .init(target: .max, allows: Set(Goal.Step.allCases)); expect(mesh.answer(items[i], reached: Set(mesh.plan(items)!.plan.chosen.map(\.id))) != .passes) }
+    // The stops climb in round steps and end at exactly the most there is.
+    for most in [0, 1, 999_999, 24 * M, 25 * M, 3_333 * M, 48_000 * M, 1 << 50] as [Int64] {
+        let stops = Goal.stops(upTo: most)
+        expect(stops.first == 0 && stops.last == most && stops.count <= 27 && zip(stops, stops.dropFirst()).allSatisfy { $0 < $1 })
+    }
+}
+
 func aSetAmountPicksTheSafestFirst() {
     let mb: Int64 = 1_000_000
     func item(_ id: String, _ size: Int64, _ advice: Advice = .rebuildable, kind: Mesh.Kind = .junk, detail: String = CleanCategory.caches.rawValue, path: String? = nil, lock: String? = nil) -> Mesh.Item {
@@ -810,25 +873,28 @@ func aSetAmountPicksTheSafestFirst() {
     }
     let all = [item("a", 500), item("b", 300), item("c", 90), item("dmg", 400, .personal, detail: CleanCategory.installers.rawValue), item("cookies", 200, .appData, detail: CleanCategory.cookies.rawValue),
                item("mine", 9000, .personal, detail: CleanCategory.recordings.rawValue), item("mac", 9000, .system), item("app", 9000, .app, kind: .apps), item("open", 9000, lock: "Quit it first"), item("left", 9000, .personal, kind: .leftovers)]
-    func ids(_ target: Int64, _ app: Bool = false, _ kept: Set<String> = []) -> [String] { Goal.plan(target * mb, from: all, allowsAppData: app, keeping: kept).chosen.map(\.id) }
+    let both: Set<Goal.Step> = [.rebuilt, .spent], every = Set(Goal.Step.allCases)
+    func ids(_ target: Int64, _ allows: Set<Goal.Step> = [.rebuilt], _ kept: Set<String> = []) -> [String] { Goal.plan(target * mb, from: all, allows: allows, keeping: kept).chosen.map(\.id) }
     // The smallest one thing that is enough, or the largest until it is.
     expect(ids(50) == ["c"] && ids(100) == ["b"] && ids(400) == ["a"] && ids(550) == ["a", "c"] && ids(0) == [] && ids(-5) == [])
-    // A step is used up before the next one starts.
-    expect(ids(891) == ["a", "b", "c", "dmg"])
-    let short = Goal.plan(5000 * mb, from: all, allowsAppData: false)
-    expect(!short.isMet && short.total == 1290 * mb && short.short == 3710 * mb && short.appDataCouldAdd == 200 * mb && short.steps == [.rebuilt: 890 * mb, .spent: 400 * mb])
-    let open = Goal.plan(5000 * mb, from: all, allowsAppData: true)
-    expect(open.chosen.last?.id == "cookies" && open.total == 1490 * mb && open.appDataCouldAdd == 0)
+    // Without a yes, only what can be made again goes. With one, a step is used up before the next one starts.
+    expect(ids(891) == ["a", "b", "c"] && ids(891, both) == ["a", "b", "c", "dmg"] && ids(500, every) == ["a"])
+    let bare = Goal.plan(5000 * mb, from: all)
+    expect(bare.total == 890 * mb && bare.couldAdd == [.spent: 400 * mb, .appData: 200 * mb])
+    let short = Goal.plan(5000 * mb, from: all, allows: both)
+    expect(!short.isMet && short.total == 1290 * mb && short.short == 3710 * mb && short.couldAdd == [.appData: 200 * mb] && short.steps == [.rebuilt: 890 * mb, .spent: 400 * mb])
+    let open = Goal.plan(5000 * mb, from: all, allows: every)
+    expect(open.chosen.last?.id == "cookies" && open.total == 1490 * mb && open.couldAdd.isEmpty)
     // Whatever is asked for, these never come along by themselves.
-    for target in [1, 100, 900, 5000, 90_000, Int64.max / mb] { for app in [true, false] { expect(Set(ids(target, app)).isDisjoint(with: ["mine", "mac", "app", "open", "left"])) } }
-    expect(ids(400, false, ["a"]) == ["b", "dmg"] || ids(400, false, ["a"]) == ["b", "c", "dmg"])
+    for target in [1, 100, 900, 5000, 90_000, Int64.max / mb] { for allowed in [[], [.rebuilt], both, every] { expect(Set(ids(target, allowed)).isDisjoint(with: ["mine", "mac", "app", "open", "left"])) } }
+    expect(ids(400, both, ["a"]) == ["b", "c", "dmg"])
     // Nothing is counted twice, and what is kept or locked stays when it is inside something else.
     let nested = [item("outer", 100, path: "/t/x"), item("inner", 60, path: "/t/x/y"), item("near", 10, path: "/t/xy")]
-    expect(Goal.most(nested, allowsAppData: false) == 110 * mb)
-    expect(Goal.plan(.max, from: nested, allowsAppData: false, keeping: ["inner"]).chosen.map(\.id) == ["near"])
-    expect(Goal.plan(.max, from: nested + [item("shut", 1, path: "/t/x/z", lock: "no")], allowsAppData: false).chosen.map(\.id) == ["inner", "near"])
+    expect(Goal.most(nested) == 110 * mb)
+    expect(Goal.plan(.max, from: nested, keeping: ["inner"]).chosen.map(\.id) == ["near"])
+    expect(Goal.plan(.max, from: nested + [item("shut", 1, path: "/t/x/z", lock: "no")]).chosen.map(\.id) == ["inner", "near"])
     // What it proposes is what the sieve would hand to the review.
-    var mesh = Mesh(); mesh.kinds = []; let plan = Goal.plan(550 * mb, from: all, allowsAppData: false); plan.chosen.forEach { mesh.add($0) }
+    var mesh = Mesh(); mesh.kinds = []; let plan = Goal.plan(550 * mb, from: all); plan.chosen.forEach { mesh.add($0) }
     expect(mesh.files(from: all).reduce(0) { $0 + $1.size } == plan.total)
     expect(Goal.amount("20", decimal: ".") == 20_000_000_000 && Goal.amount("1.5 TB", decimal: ".") == 1_500_000_000_000 && Goal.amount(" 500mb ", decimal: ".") == 500_000_000 && Goal.amount("2,5 GB", decimal: ",") == 2_500_000_000)
     for bad in ["", "GB", "-5", "0", "abc", "1.2.3", "5 kb", "1e9", "999999999999", "nan", "٢٠"] { expect(Goal.amount(bad, decimal: ".") == nil) }
@@ -985,10 +1051,12 @@ func hugeSizesDoNotOverflow() {
         try savedScansAreOnlyKeptWhole()
         try changesComeFromRealDays()
         aSetAmountPicksTheSafestFirst()
+        anAmountWorksThroughTheSieve()
+        quickSortingMatchesTheSlowOne()
         growthComparesLikeWithLike()
         try macInstallersPassOnlyAsThemselves()
         try await systemDataAddsUp()
-        print(failures == 0 ? "All 48 checks passed" : "\(failures) expectations failed")
+        print(failures == 0 ? "All 50 checks passed" : "\(failures) expectations failed")
         exit(failures == 0 ? 0 : 1)
     }
 }

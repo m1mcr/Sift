@@ -157,6 +157,7 @@ struct HomePage: View {
                     else if model.found == nil { Button("Scan this Mac") { model.scan() }.buttonStyle(.main).lit(model.spot == "scan") }
                     else {
                         Button("Review") { model.open(.cleanup) }.buttonStyle(.main).help("Open Clean Up and choose what goes")
+                        Button("Free Up Space") { model.needSpace() }.buttonStyle(.quiet).lit(model.spot == "aim").help("Say how much you need, and see the safest way to get it")
                         Button("Choose What Goes") { model.setMesh() }.buttonStyle(.quiet).lit(model.spot == "mesh").help("Sort by size, age, label and kind")
                         Button("Scan Again") { model.scan() }.buttonStyle(.quiet).lit(model.spot == "scan")
                     }

@@ -4,6 +4,29 @@ import SiftCore
 import SiftField
 import SwiftUI
 
+/// Where a finger holds the level, so that it follows at once while the grains catch up.
+@MainActor final class Level: ObservableObject { @Published var held: Double? }
+
+/// The plain list of what goes and what stays. While a setting is being dragged it waits for a short rest, so hundreds of rows never hold up the figures.
+@MainActor final class MeshRows: ObservableObject {
+    struct Row: Identifiable, Equatable { let item: Mesh.Item, answer: Mesh.Answer; var id: String { item.id } }
+    @Published private(set) var going: [Row] = []
+    @Published private(set) var staying: [Row] = []
+    private var hands: Set<String>?, count = 0, next: Task<Void, Never>?
+    func clear() { next?.cancel(); hands = nil; if !going.isEmpty { going = [] }; if !staying.isEmpty { staying = [] } }
+    func set(_ items: [Mesh.Item], _ answers: [Mesh.Answer], hands: Set<String>) {
+        // A tick has to answer at once, and so does the first look.
+        let isNow = hands != self.hands || items.count != count
+        self.hands = hands; count = items.count; next?.cancel()
+        func show() {
+            let all = zip(items, answers).map(Row.init).sorted { $0.item.size > $1.item.size }, go = all.filter { $0.answer == .passes }, stay = all.filter { $0.answer != .passes }
+            if go != going { going = go }
+            if stay != staying { staying = stay }
+        }
+        if isNow { show() } else { next = Task { try? await Task.sleep(for: .milliseconds(140)); if !Task.isCancelled { show() } } }
+    }
+}
+
 /// Where you are in the world, what is in your hand, and how the mesh is set. It never removes anything: that is the model's job, after the review.
 @MainActor final class World: ObservableObject {
     unowned let model: Model
@@ -14,7 +37,7 @@ import SwiftUI
     enum Stop: Equatable { case answer, disk }
     @Published private(set) var stop = Stop.answer
     @Published var isPlain = UserDefaults.standard.object(forKey: "plainView") as? Bool ?? NSWorkspace.shared.isVoiceOverEnabled {
-        didSet { UserDefaults.standard.set(isPlain, forKey: "plainView") }
+        didSet { UserDefaults.standard.set(isPlain, forKey: "plainView"); if mesh != nil { weighMesh() } }
     }
     var isOn: Bool { Self.canDraw && !isPlain }
     /// Everything the pointer changes lives apart, so moving it redraws one line of text and nothing else.
@@ -30,7 +53,8 @@ import SwiftUI
     private(set) var isSteering = false
 
     @Published var mesh: Mesh? { didSet { weighMesh(); if (oldValue == nil) != (mesh == nil) { model.objectWillChange.send(); if mesh == nil { model.deliverHeld() } } } }
-    @Published private(set) var items: [Mesh.Item] = [] { didSet { weighMesh() } }
+    @Published private(set) var items: [Mesh.Item] = [] { didSet { shelf = Shelf(items); weighMesh() } }
+    private var shelf = Shelf([])
     @Published private(set) var isReadingDates = false
     private var hasDates = false
 
@@ -267,7 +291,46 @@ import SwiftUI
     /// Exactly what the review will list.
     private(set) var passingFiles: [RemovalItem] = []
     private var meshTurn = 0
-    private func weighMesh() { let now = Date(); passing = mesh?.passing(items, now: now) ?? []; passingFiles = mesh?.files(from: items, now: now) ?? []; meshTurn += 1 }
+    /// With an amount set: the plan for it, what was added by hand, and the most that could go safely.
+    private(set) var plan: (plan: Goal.Plan, byHand: Int64)?
+    private(set) var stops: [Int64] = [0]
+    private func weighMesh() {
+        meshTurn += 1
+        guard let mesh else { passing = []; passingFiles = []; plan = nil; answers = [:]; rows.clear(); return }
+        let sorted = mesh.sorted(shelf)
+        passing = sorted.passing; passingFiles = sorted.files; plan = sorted.plan.map { ($0, sorted.byHand) }
+        answers = Dictionary(zip(items.map(\.id), sorted.answers), uniquingKeysWith: { a, _ in a })
+        if let aim = mesh.aim {
+            let key = "\(aim.allows.map(\.rawValue).sorted())/\(mesh.kept.hashValue)/\(mesh.added.hashValue)/\(items.count)/\(sorted.byHand)"
+            if key != stopsKey { stopsKey = key; stops = Goal.stops(upTo: Goal.add(shelf.most(allows: aim.allows, keeping: mesh.kept.union(mesh.added)), sorted.byHand)) }
+        } else { stopsKey = "" }
+        if !isOn { rows.set(items, sorted.answers, hands: mesh.kept.union(mesh.added)) }
+    }
+    private var stopsKey = "", answers: [String: Mesh.Answer] = [:]
+    let rows = MeshRows()
+    func answer(_ item: Mesh.Item) -> Mesh.Answer { answers[item.id] ?? (mesh ?? Mesh()).answer(item) }
+
+    /// Asks for an amount instead of setting the sieve by hand.
+    func openAim(_ target: Int64? = nil) {
+        guard model.clean != nil else { return }
+        picked = []; pointed = nil
+        gatherItems { [weak self] in
+            guard let self else { return }
+            var next = Mesh(); next.aim = .init(target: target ?? 0); mesh = next
+            // Something to begin with: about 20 GB, or half of what there is.
+            if target == nil, let most = stops.last { mesh?.aim?.target = stops.last { $0 <= max(min(20_000_000_000, most), most / 2) } ?? 0 }
+        }
+    }
+    func aim(for target: Int64) { if mesh?.aim != nil, mesh?.aim?.target != target { mesh?.aim?.target = max(target, 0) } }
+    /// Where the line hangs. With an amount set it is the level itself: the more has to go, the higher it is.
+    var line: Double { mesh?.aim.map { Self.level(Double($0.target) / Double(max(stops.last ?? 1, 1))) } ?? Self.meshLine }
+    nonisolated static func level(_ share: Double) -> Double { 0.70 - 1.06 * min(max(share, 0), 1) }
+    /// The amount for a place on the screen, from -1 at the top to 1 at the bottom.
+    func amount(at line: Double) -> Int64 {
+        let share = min(max((0.70 - line) / 1.06, 0), 1), want = Double(stops.last ?? 0) * share
+        return stops.min { abs(Double($0) - want) < abs(Double($1) - want) } ?? 0
+    }
+    let level = Level(), draft = Draft()
     /// In One at a Time, a throw to the right lets go and one to the left keeps, just like the arrow keys.
     func thrown(_ place: Place, by distance: Double) {
         guard let card = model.deck?.current, card.id == place.id, abs(distance) > 70 else { view?.settle(); return }
@@ -293,8 +356,8 @@ import SwiftUI
             }
             return
         }
-        let hasApps = passing.contains { $0.kind == .apps }
-        model.ask("Let \(passing.count == 1 ? passing[0].name : "\(passing.count) things") go?", note: "This is what your mesh lets through. Close any app whose files are listed here first." + (hasApps ? " An app's data can include documents or settings you made in it. Untick anything you want to keep." : ""), items: files)
+        let hasApps = passing.contains { $0.kind == .apps }, asked = mesh?.aim != nil
+        model.ask("Let \(passing.count == 1 ? passing[0].name : "\(passing.count) things") go?", note: (asked ? "The safest things that add up to your amount. The space comes back once you empty the Trash." : "This is what your mesh lets through.") + " Close any app whose files are listed here first." + (hasApps ? " An app's data can include documents or settings you made in it. Untick anything you want to keep." : ""), items: files)
     }
 
     // MARK: Drawing
@@ -358,7 +421,7 @@ import SwiftUI
 
     private func sieveRecipe(_ mesh: Mesh, _ aspect: Double, _ count: Int) -> Recipe {
         var next = Recipe(kind: .sieve)
-        let items = items, ids = Set(passing.map(\.id)), passing = passing, line = Self.meshLine
+        let items = items, ids = Set(passing.map(\.id)), passing = passing, line = line
         next.key = "\(meshTurn)/\(aspect)/\(count)"
         if let pointed { next.lit = [pointed.id] }
         next.make = {
@@ -408,6 +471,12 @@ extension Place {
 // MARK: The world beside a page
 
 extension Model {
+    /// Goes home and asks how much space is needed.
+    func needSpace(_ target: Int64? = nil) {
+        guard clean != nil else { open(.overview); return }
+        open(.overview); world.openAim(target); objectWillChange.send()
+    }
+
     /// Goes home and hangs the mesh there.
     func setMesh() {
         guard clean != nil else { open(.overview); return }
