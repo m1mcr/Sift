@@ -721,6 +721,13 @@ func savedScansAreOnlyKeptWhole() throws {
     try good.write(to: file)
     chmod(folder.path, 0o500); expect((try? Saved.save(scan, in: folder, home: home)) == nil); chmod(folder.path, 0o700)
     expect(load() != nil && Saved.size(in: folder) > 0)
+    // The write stopping partway, as when the disk fills up: nothing half-written is left behind.
+    var limit = rlimit(); getrlimit(RLIMIT_FSIZE, &limit)
+    var small = limit; small.rlim_cur = 200; signal(SIGXFSZ, SIG_IGN); setrlimit(RLIMIT_FSIZE, &small)
+    let isCutShort = (try? Saved.save(scan, in: folder, home: home)) == nil
+    setrlimit(RLIMIT_FSIZE, &limit); signal(SIGXFSZ, SIG_DFL)
+    let left = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+    expect(isCutShort && load() != nil && left == ["history.json", "last-scan.json"])
     try Saved.clear(in: folder)
     expect(load() == nil && Saved.size(in: folder) == 0 && FileManager.default.fileExists(atPath: folder.path + "/history.json"))
 }

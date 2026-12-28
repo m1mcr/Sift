@@ -104,9 +104,10 @@ extension Model {
         if paths.contains(where: { path in ["/Applications/", NSHomeDirectory() + "/Applications/"].contains { path.hasPrefix($0) && path.dropFirst($0.count).split(separator: "/").count <= 1 } }) { scanQuietly(); return }
         let hit = clean.filter { item in item.parts.contains { part in paths.contains { $0 == part.path || $0.hasPrefix(part.path + "/") } } }.prefix(12)
         guard !hit.isEmpty else { return }
-        let access = access, started = scannedAt
+        let access = access, started = scannedAt, began = ContinuousClock.now
         Task {
             let sizes = await Task.detached(priority: .utility) { hit.map { ($0.id, $0.parts.map { RemovalItem(path: $0.path, size: DiskWalker.size(of: $0.path, access: access)) }) } }.value
+            watcher.cost(began.duration(to: .now))
             guard started == scannedAt, deck == nil, request == nil, !isRemoving, var all = self.clean else { return }
             var isNew = false
             for (id, parts) in sizes { if let i = all.firstIndex(where: { $0.id == id }), all[i].parts != parts { all[i].parts = parts; isNew = true } }
@@ -117,7 +118,7 @@ extension Model {
 
 /// Hears from macOS when files change, so that Sift never has to go and look. It stops while the window is out of sight.
 @MainActor final class Watcher {
-    private var stream: FSEventStreamRef?, waiting = Set<String>(), last = Date.distantPast, isDue = false
+    private var stream: FSEventStreamRef?, waiting = Set<String>(), last = Date.distantPast, isDue = false, pause = 120.0
     private let act: ([String]) -> Void
     init(_ act: @escaping ([String]) -> Void) { self.act = act }
 
@@ -136,12 +137,16 @@ extension Model {
         guard let stream else { return }
         FSEventStreamStop(stream); FSEventStreamInvalidate(stream); FSEventStreamRelease(stream); self.stream = nil; waiting = []
     }
+    /// Measuring a large, busy cache takes work, so the longer it took, the longer the wait before the next time. This keeps it under a twentieth of a percent of one core.
+    func cost(_ time: Duration) { pause = Self.pause(after: time) }
+    nonisolated static func pause(after time: Duration) -> Double { min(max(120, Double(time.components.seconds) * 2000 + Double(time.components.attoseconds) / 1e18 * 2000), 7200) }
+
     /// Caches change all the time, so news is gathered and passed on at most every two minutes.
     private func heard(_ paths: [String]) {
         for path in paths where waiting.count < 500 { waiting.insert(path.hasSuffix("/") ? String(path.dropLast()) : path) }
         guard !isDue, !waiting.isEmpty else { return }
         isDue = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + max(120 - Date().timeIntervalSince(last), 1)) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(pause - Date().timeIntervalSince(last), 1)) { [weak self] in
             guard let self else { return }
             isDue = false; last = Date()
             let all = Array(waiting); waiting = []
