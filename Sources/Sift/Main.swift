@@ -57,7 +57,11 @@ struct SiftApp: App {
                     Divider()
                     SweepButtons(model: model)
                     Divider()
+                    Button("Set the Mesh") { model.setMesh() }.keyboardShortcut("e")
                     Button("Choose One at a Time") { model.startDeck() }.keyboardShortcut("d")
+                }
+                CommandGroup(before: .toolbar) {
+                    Button(model.world.isPlain ? "Show the World" : "Plain View") { model.world.isPlain.toggle(); model.objectWillChange.send() }.keyboardShortcut("l").disabled(!World.canDraw)
                 }
                 CommandMenu("Go") {
                     Button("Find Anything…") { model.findText = ""; model.isFinding.toggle() }.keyboardShortcut("k")

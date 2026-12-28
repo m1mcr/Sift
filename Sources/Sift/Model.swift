@@ -90,7 +90,9 @@ struct Notice: Identifiable {
         let next = Spot(page: page, index: index)
         if !keepsTrail, !trail.isEmpty { trail = [] }
         set(\.isFinding, false)
+        if next == Spot(), next == place { world.home() }
         guard next != place else { return }
+        world.mesh = nil; world.picked = []; world.point(at: nil)
         // A filter or selection left over from another page would act on things out of sight.
         set(\.search, ""); set(\.selected, []); set(\.spot, nil); set(\.deck, nil); set(\.hovered, nil)
         // A short fade between places, and none with Reduce Motion.
@@ -113,6 +115,7 @@ struct Notice: Identifiable {
         if isFinding { isFinding = false }
         else if landing != nil { landing = nil }
         else if deck != nil { deck = nil }
+        else if isHome, world.isOn, world.back() { }
         else if index != nil { open(.overview) }
         else if page == .explorer, let last = trail.popLast() {
             go(last.page, keepsTrail: true)
@@ -151,6 +154,8 @@ struct Notice: Identifiable {
     let tools = ToolModel()
     let brew = BrewModel()
     let monitor = MonitorModel()
+    /// Where you are on the disk, and what is in your hand.
+    private(set) lazy var world = World(self)
     @Published var languages: [LanguageApp]?
     @Published var languageChosen: Set<String> = []
     @Published var isCheckingLanguages = false
@@ -186,13 +191,21 @@ struct Notice: Identifiable {
 
     /// Works out the groups again. Only called when something they depend on changes.
     private func recount() {
-        guard let clean, let bloat, let hidden else { shares = DiskShares.beforeScan(total: diskTotal, free: diskFree); return }
+        defer { worldIsOld = false }
+        guard let clean, let bloat, let hidden else {
+            shares = DiskShares.beforeScan(total: diskTotal, free: diskFree)
+            world.rebuild(DiskShares.Detail(shares: shares), clears: worldIsOld); return
+        }
         // Another disk has its own Trash, which takes no space on this one.
         let trashed = history.filter { !$0.trashed.isEmpty && !$0.trashed.hasPrefix("/Volumes/") && FileManager.default.fileExists(atPath: $0.trashed) }
             .map { DiskShares.Trashed(original: $0.original, size: $0.size, wasScanned: $0.date < scannedAt) }
-        shares = DiskShares.sorted(total: diskTotal, free: diskFree, clean: clean.flatMap(\.parts),
+        let detail = DiskShares.detailed(total: diskTotal, free: diskFree, clean: clean.flatMap(\.parts),
                                    apps: bloat.apps.flatMap { [RemovalItem(path: $0.path, size: $0.appSize)] + $0.support }, hidden: hidden, trashed: trashed)
+        shares = detail.shares
+        world.rebuild(detail, clears: worldIsOld)
     }
+    /// Files have moved since the folders in the world were measured.
+    private var worldIsOld = false
 
     func scan() {
         guard !isScanning else { return }
@@ -216,7 +229,7 @@ struct Notice: Identifiable {
             if !Task.isCancelled {
                 bloat = b; hidden = h; clean = c
                 chosen = Set(c.filter { $0.category.selectedByDefault && canClean($0) }.map(\.id))
-                scannedAt = started
+                scannedAt = started; worldIsOld = true
                 withAnimation { refreshDisk() }
             }
             isScanning = false
@@ -400,7 +413,7 @@ struct Notice: Identifiable {
         duplicateChosen.subtract(gone)
         selected.subtract(gone)
         entries.removeAll { gone.contains($0.path) }
-        measured = [:]
+        measured = [:]; worldIsOld = true
         refreshDisk()
     }
 
@@ -421,7 +434,7 @@ struct Notice: Identifiable {
             message += (message.isEmpty ? "" : "\n\nNot put back:\n") + failed.prefix(8).joined(separator: "\n")
             if failed.count > 8 { message += "\nand \(failed.count - 8) more" }
         }
-        if !done.isEmpty { message += saveHistory() }
+        if !done.isEmpty { message += saveHistory(); worldIsOld = true }
         refreshDisk()
         landing = nil
         if done.isEmpty { notice = Notice(title: "Could not put it back", message: message) } else {

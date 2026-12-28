@@ -14,7 +14,7 @@ struct RootView: View {
                 if !model.hasFullAccess { AccessBanner().environment(\.colorScheme, .dark).background(Theme.deep, ignoresSafeAreaEdges: []) }
                 Group {
                     if let area = model.index { IndexPage(model: model, area: area).id(area) }
-                    else if model.isHome { HomePage(model: model) }
+                    else if model.isHome { if model.world.isOn { WorldHome(model: model, world: model.world) } else { HomePage(model: model) } }
                     else { PageFrame(model: model, page: model.page).id(model.page) }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity).transition(.opacity)
@@ -29,7 +29,8 @@ struct RootView: View {
                     ZStack(alignment: .top) {
                         LinearGradient(colors: [Theme.deep, Theme.depth], startPoint: .top, endPoint: .bottom)
                         WindowHandle().frame(height: Self.bar)
-                        GrainField(spec: spec, area: slots[spec.shape].map { space[$0] }).accessibilityHidden(true)
+                        if model.world.isOn { WorldLayer(model: model, world: model.world, monitor: model.monitor, area: slots[.world].map { space[$0] }) }
+                        else { GrainField(spec: spec, area: slots[spec.shape].map { space[$0] }).accessibilityHidden(true) }
                     }
                 }
             }
@@ -84,6 +85,12 @@ struct TopBar: View {
                     .background(.white.opacity(0.07), in: Capsule()).contentShape(Capsule())
             }
             .help("Find any page, setting or job by name").accessibilityLabel("Find anything")
+            if World.canDraw {
+                Button { model.world.isPlain.toggle(); model.objectWillChange.send() } label: {
+                    Image(systemName: model.world.isPlain ? "circle.hexagongrid" : "list.bullet").font(.system(size: 14)).foregroundStyle(Theme.soft).frame(width: 26, height: 26).contentShape(Rectangle())
+                }
+                .help(model.world.isPlain ? "Show the world of grains (⌘L)" : "Plain view: lists only (⌘L)").accessibilityLabel(model.world.isPlain ? "Show the world of grains" : "Plain view")
+            }
             Button { model.open(.history) } label: {
                 Image(systemName: "clock.arrow.circlepath").font(.system(size: 15)).foregroundStyle(model.page == .history ? .white : Theme.soft).frame(width: 26, height: 26).contentShape(Rectangle())
             }
@@ -142,13 +149,7 @@ struct HomePage: View {
                     }
                     Text(caption).monospacedDigit().foregroundStyle(Theme.soft).lineLimit(1).truncationMode(.middle).padding(.leading, 6)
                     Spacer(minLength: 12)
-                    Group {
-                        Button(model.isPreparingSweep ? "Checking…" : "Quick Sweep…") { model.sweep(full: false) }.lit(model.spot == "quick")
-                            .help("Caches and logs. Good for every week or so. You review the list first.")
-                        Button("Full Sweep…") { model.sweep(full: true) }.lit(model.spot == "full")
-                            .help("Adds developer downloads, idle projects' build files and unused languages. You review the list first.")
-                    }
-                    .buttonStyle(.quiet).disabled(model.isPreparingSweep || model.isRemoving)
+                    SweepPair(model: model)
                 }
                 .controlSize(.large).padding(.top, 8)
                 field.padding(.top, 22)
@@ -197,11 +198,7 @@ struct HomePage: View {
         .accessibilityElement(children: .contain).accessibilityLabel("Your disk")
     }
 
-    private var headline: String {
-        if model.isScanning { return "Sifting…" }
-        guard let found = model.found else { return "See what can go" }
-        return found == 0 ? "Nothing to clear" : "\(bytes(found)) could go"
-    }
+    private var headline: String { HomeText.headline(model) }
 
     private var caption: String {
         if model.isScanning { return "Nothing changes while Sift looks" }
@@ -227,8 +224,11 @@ struct IndexPage: View {
             let size = min(max((space.size.height - 40) / CGFloat(area.pages.count) * 0.52, 26), 50)
             ZStack(alignment: .topLeading) {
                 // Beside the names, never behind them.
-                Color.clear.frame(width: space.size.height - 24, height: space.size.height - 24).grainSlot(.disc)
-                    .offset(x: max(space.size.width * 0.58, space.size.width - space.size.height), y: 8)
+                if model.world.isOn { Color.clear.grainSlot(.world).padding(.leading, space.size.width * 0.56).padding(.trailing, 20).padding(.vertical, 24) }
+                else {
+                    Color.clear.frame(width: space.size.height - 24, height: space.size.height - 24).grainSlot(.disc)
+                        .offset(x: max(space.size.width * 0.58, space.size.width - space.size.height), y: 8)
+                }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(area.pages.enumerated()), id: \.element) { spot, page in
@@ -325,11 +325,12 @@ struct PageFrame: View {
                     }
                 }
                 .buttonStyle(.quiet)
-                if page.share != nil || page == .explorer { PageStrip(model: model, height: isTight ? 34 : 44).padding(.top, isTight ? 4 : 8) }
+                if model.world.isOn { Color.clear.frame(height: 2) } else if page.share != nil || page == .explorer { PageStrip(model: model, height: isTight ? 34 : 44).padding(.top, isTight ? 4 : 8) }
                 else { Color.clear.frame(height: 6).grainSlot(.line).padding(.top, 8) }
             }
             .padding(.horizontal, 24).padding(.bottom, 14).environment(\.colorScheme, .dark)
-            VStack(spacing: 0) {
+            HStack(spacing: 0) {
+            if model.pageHasWorld { WorldPane(model: model, world: model.world).frame(width: 284) }
             ScrollViewReader { reader in
                 content.frame(maxWidth: .infinity, maxHeight: .infinity)
                     .task(id: model.spot) {
@@ -338,9 +339,9 @@ struct PageFrame: View {
                         reader.scrollTo(spot, anchor: .center)
                     }
             }
-            }
             .padding(.top, model.deck == nil ? 14 : 0)
             .background { if model.deck == nil { Theme.surface } }
+            }
         }
     }
 
@@ -411,5 +412,22 @@ private struct PageStrip: View {
     private func open(_ group: FieldSpec.Group) {
         if model.page == .explorer { if DiskItem.isFolder(group.id) { model.browse(group.id) } else if group.id.hasPrefix("/") { model.selected = [group.id] } }
         else if let page = ShareKind(rawValue: group.id)?.page { model.open(page) }
+    }
+}
+
+/// The picture beside a list. Clicking something in it does what clicking its row would.
+private struct WorldPane: View {
+    @ObservedObject var model: Model
+    @ObservedObject var world: World
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Color.clear.grainSlot(.world)
+            Group {
+                if let place = world.pointed { Text(place.name).fontWeight(.semibold).foregroundStyle(.white) + Text("  " + bytes(place.size)).foregroundStyle(Theme.soft) }
+                else { Text(model.page == .history ? "Newest on top. Rings are still in the Trash." : "One grain is about \(bytes(world.grain))" + (model.page == .monitor ? " of memory" : "")).foregroundStyle(Theme.soft) }
+            }
+            .font(.callout).monospacedDigit().lineLimit(1).truncationMode(.middle)
+        }
+        .padding(.horizontal, 14).padding(.bottom, 14).environment(\.colorScheme, .dark).accessibilityHidden(true)
     }
 }

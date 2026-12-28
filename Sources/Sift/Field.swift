@@ -7,7 +7,7 @@ import SwiftUI
 struct FieldSpec: Equatable {
     enum Tone { case go, pale, mid, dim, gone, hole }
     /// Clusters at home, one disc behind a place's pages, a strip in a page's heading, and a dotted line where the disk isn't the subject.
-    enum Shape { case clusters, disc, strip, line }
+    enum Shape { case clusters, disc, strip, line, world }
     struct Group: Equatable, Identifiable { let id: String, name: String; let size: Int64; let count: Int; let tone: Tone }
     static let grains = 500
     var groups: [Group]
@@ -180,7 +180,7 @@ final class FieldView: NSView {
             let layout = FieldLayout.strip(counts, in: rect.size, rows: spec.rows)
             spacing = layout.cell
             for (group, points) in zip(spec.groups, layout.points) { places[group.id] = points.map { CGPoint(x: rect.minX + $0.x, y: rect.minY + $0.y) } }
-        case .line:
+        case .line, .world:
             var seed = 0
             let step = rect.width / CGFloat(FieldSpec.grains)
             for group in spec.groups { places[group.id] = (0..<group.count).map { CGPoint(x: rect.minX + (CGFloat(seed + $0) + 0.5) * step, y: rect.midY) }; seed += group.count }

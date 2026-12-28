@@ -237,24 +237,8 @@ struct AppsPage: View {
     var body: some View {
         PickList(model: model, sections: Verdict.allCases.reversed().compactMap { verdict in
             let group = apps.filter { $0.verdict == verdict && model.matches($0.name) }
-            return group.isEmpty ? nil : PickSection(title: "\(verdict.title) (\(group.count))", picks: group.map(pick))
+            return group.isEmpty ? nil : PickSection(title: "\(verdict.title) (\(group.count))", picks: group.map(model.pick))
         })
-    }
-
-    private func pick(_ app: AppFinding) -> Pick {
-        let note = "Its data can include documents or settings you made in the app. Untick anything you want to keep."
-        let shared = app.sharesData ? " Another copy of this app uses some of the same data, so that data is left alone." : ""
-        let isProtected = model.isProtected(path: app.path, id: app.bundleID)
-        return Pick(id: app.path, name: app.name, size: app.totalSize, items: [RemovalItem(path: app.path, size: app.appSize)] + app.support,
-                    lock: { isProtected ? "You protected \(app.name)" : nil }, notes: { app.reasons + [summary(app)] },
-                    removalName: app.name, removalNote: note + shared, groupNote: "Their data can include documents or settings you made in the apps. Untick anything you want to keep. Data that another copy of an app uses is left alone.", app: app)
-    }
-
-    private func summary(_ app: AppFinding) -> String {
-        var parts = [app.isRunning ? "Running now" : app.lastUsed.map { "Last opened " + $0.formatted(date: .abbreviated, time: .omitted) } ?? "No open date recorded"]
-        if app.supportSize > 0 { parts.append("\(bytes(app.appSize)) app + \(bytes(app.supportSize)) data") }
-        if app.hasBackgroundItem { parts.append("Has a background item") }
-        return parts.joined(separator: " · ")
     }
 }
 

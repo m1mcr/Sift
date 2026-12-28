@@ -39,6 +39,13 @@ public enum DiskShares {
     }
 
     public static func sorted(total: Int64, free: Int64, clean: [RemovalItem], apps: [RemovalItem], hidden: HiddenReport, trashed: [Trashed], home: String = NSHomeDirectory()) -> [Share] {
+        detailed(total: total, free: free, clean: clean, apps: apps, hidden: hidden, trashed: trashed, home: home).shares
+    }
+
+    /// What each path adds to its group, after everything counted elsewhere is taken off.
+    public struct Detail: Sendable { public var shares: [Share]; public var clean: [String: Int64] = [:], apps: [String: Int64] = [:], hidden: [String: Int64] = [:]; public init(shares: [Share] = [], clean: [String: Int64] = [:], apps: [String: Int64] = [:], hidden: [String: Int64] = [:]) { self.shares = shares; self.clean = clean; self.apps = apps; self.hidden = hidden } }
+
+    public static func detailed(total: Int64, free: Int64, clean: [RemovalItem], apps: [RemovalItem], hidden: HiddenReport, trashed: [Trashed], home: String = NSHomeDirectory()) -> Detail {
         let total = max(total, 0), free = min(max(free, 0), total), used = total - free
         let roots = Set(hidden.groups.flatMap(\.items).map { Explorer.normal($0.path) })
         let library = home + "/Library"
@@ -54,6 +61,9 @@ public enum DiskShares {
         for (path, size) in cleaned { if let app = nearest(path, in: ownedPaths) { owned[app] = max(0, owned[app]! - size) } }
 
         var parts: [ShareKind: Int64] = [.clean: sum(cleaned), .apps: sum(owned), .trash: trashed.reduce(0) { $0 + $1.size }]
+        var left = Dictionary(hidden.groups.flatMap(\.items).map { (Explorer.normal($0.path), $0.size) }, uniquingKeysWith: max)
+        for (path, size) in Array(cleaned) + Array(owned) { if let root = nearest(path, in: roots) { left[root] = max(0, left[root]! - size) } }
+        for item in trashed { if let root = nearest(Explorer.normal(item.wasScanned ? home + "/.Trash" : item.original), in: roots) { left[root] = max(0, left[root]! - item.size) } }
         var elsewhere = sum(cleaned.filter { isHidden($0.key) }) + sum(owned.filter { isHidden($0.key) })
         for item in trashed where item.wasScanned || isHidden(Explorer.normal(item.original)) { elsewhere += item.size }
         parts[.hidden] = max(0, hidden.total - elsewhere)
@@ -66,7 +76,8 @@ public enum DiskShares {
         }
         parts[.other] = used - parts.values.reduce(0, +)
         parts[.free] = free
-        return [ShareKind.clean, .apps, .hidden, .other, .trash, .free].compactMap { kind in parts[kind]! > 0 ? Share(kind: kind, size: parts[kind]!) : nil }
+        let shares = [ShareKind.clean, .apps, .hidden, .other, .trash, .free].compactMap { kind in parts[kind]! > 0 ? Share(kind: kind, size: parts[kind]!) : nil }
+        return Detail(shares: shares, clean: cleaned, apps: owned, hidden: left)
     }
 
     /// Gives each size its grains. They add up exactly, and nothing that exists disappears.

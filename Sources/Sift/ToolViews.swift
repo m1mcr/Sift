@@ -293,17 +293,27 @@ struct ExplorerPage: View {
 struct DuplicatesPage: View {
     @ObservedObject var model: Model
 
+    private func ticks(_ folders: [String]) -> some View {
+        ForEach(folders, id: \.self) { Toggle($0, isOn: model.isOn(\.duplicateFolders, $0)).toggleStyle(GrainTick()).fixedSize() }
+    }
+
     var body: some View {
         let groups = model.duplicates ?? []
         let sizes = groups.reduce(into: Int64(0)) { total, group in
             total += group.size * Int64(group.paths.filter(model.duplicateChosen.contains).count)
         }
         VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                ForEach(DuplicateFinder.defaultFolders, id: \.self) { Toggle($0, isOn: model.isOn(\.duplicateFolders, $0)).toggleStyle(GrainTick()) }
-                Spacer()
+            HStack(alignment: .top, spacing: 14) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 14) { ticks(DuplicateFinder.defaultFolders) }
+                    Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 8) {
+                        GridRow { ticks(Array(DuplicateFinder.defaultFolders.prefix(3))) }
+                        GridRow { ticks(Array(DuplicateFinder.defaultFolders.dropFirst(3))) }
+                    }
+                }
+                Spacer(minLength: 0)
                 if model.isComparing { ProgressView().controlSize(.small) }
-                Button(model.isComparing ? "Stop" : "Find Duplicates") { model.findDuplicates() }.disabled(model.duplicateFolders.isEmpty || !model.hasFullAccess)
+                Button(model.isComparing ? "Stop" : "Find Duplicates") { model.findDuplicates() }.fixedSize().disabled(model.duplicateFolders.isEmpty || !model.hasFullAccess)
             }
             .strip(top: true)
             if !model.hasFullAccess {
@@ -359,7 +369,7 @@ struct HistoryPage: View {
                     .frame(maxHeight: .infinity)
             } else {
                 List(selection: $model.selected) {
-                    ForEach(days, id: \.0) { day, records in
+                    ForEach(model.historyDays, id: \.0) { day, records in
                         Section(day) { ForEach(records) { row($0).tag($0.id.uuidString) } }
                     }
                 }
@@ -379,14 +389,6 @@ struct HistoryPage: View {
                     Button("Put Back") { model.putBack(ready) }.buttonStyle(.main).disabled(ready.isEmpty)
                 }
             }
-        }
-    }
-
-    /// Newest day first, as they are stored.
-    private var days: [(String, [TrashRecord])] {
-        model.history.filter { model.matches($0.original) }.reduce(into: []) { days, record in
-            let day = record.date.formatted(date: .long, time: .omitted)
-            if days.last?.0 == day { days[days.count - 1].1.append(record) } else if let old = days.firstIndex(where: { $0.0 == day }) { days[old].1.append(record) } else { days.append((day, [record])) }
         }
     }
 
