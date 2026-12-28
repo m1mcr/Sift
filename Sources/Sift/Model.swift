@@ -108,6 +108,8 @@ struct Notice: Identifiable {
         if next == Spot(), next == place { world.home() }
         guard next != place else { return }
         world.mesh = nil; world.picked = []; world.point(at: nil)
+        // Leaving is a change of mind, so a review that was still waiting for a scan won't open later.
+        if waiting != nil { waiting = nil }
         // A filter or selection left over from another page would act on things out of sight.
         set(\.search, ""); set(\.selected, []); set(\.spot, nil); set(\.deck, nil); set(\.hovered, nil)
         // The page changes at once, and the grains do the moving.

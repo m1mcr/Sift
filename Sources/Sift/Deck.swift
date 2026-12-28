@@ -58,7 +58,16 @@ extension Model {
     /// Every way of choosing ends here, at the same review.
     func reviewChoices() {
         let page = page
-        if page != .duplicates, !isFresh, clean != nil { deck = nil; whenFresh { [weak self] in if self?.page == page { self?.reviewChoices() } }; return }
+        if page != .duplicates, !isFresh, clean != nil { 
+            let had = page == .cleanup ? chosen.count : selected.count
+            deck = nil
+            whenFresh { [weak self] in
+                guard let self, self.page == page else { return }
+                self.reviewChoices()
+                if had > 0, self.request == nil, self.notice == nil { self.notice = Notice(title: "Nothing to remove", message: "Sift looked again, and what you chose has changed or is already gone.") }
+            }
+            return
+        }
         switch page {
         case .cleanup:
             let picked = (clean ?? []).filter { chosen.contains($0.id) }
