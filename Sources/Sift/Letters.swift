@@ -6,7 +6,7 @@ import SiftField
 /// The names on the grains. Each line is drawn once into a page the graphics chip keeps, so moving it costs nothing.
 /// Only used on the drawing thread.
 final class Letters {
-    struct Word { let id: String, name: String; let size: Int64; let isGo: Bool; let big: Double, room: Double; let x: Double, y: Double; let isRow: Bool; var isShort = false, parts = false }
+    struct Word { let id: String, name: String; let size: Int64; let isGo: Bool; let big: Double, room: Double; let x: Double, y: Double; var isShort = false }
     private struct Letter { var box: SIMD4<Float>, page: SIMD4<Float>, color: SIMD4<Float> }
     private struct Line { let page: SIMD4<Float>; let width: Double, height: Double }
     private struct Shown { var word: Word; var name: Line, size: Line; var strength: Double; var isWanted: Bool }
@@ -25,7 +25,7 @@ final class Letters {
         page = device.makeTexture(descriptor: plan)
     }
 
-    func place(_ words: [Word], _ dt: Double, isStill: Bool, pixels: Double) {
+    func place(_ words: [Word], _ dt: Double, isStill: Bool, pixels: Double, in room: CGRect) {
         for id in shown.keys { shown[id]?.isWanted = false }
         // Drawing letters takes a little while, so a crowd of new names arrives over a few frames.
         var budget = isStill ? 200 : 6
@@ -37,22 +37,33 @@ final class Letters {
             guard budget > 0 else { isLate = true; continue }
             guard let name = fit(word, pixels, &budget) else { shown[word.id] = nil; continue }
             let size = line(bytes(word.size), max(word.big * 0.86, 10.5), .medium, pixels, &budget)
-            guard let size, word.isRow || word.isShort || size.width < word.room else { continue }
+            guard let size, word.isShort || size.width < word.room else { continue }
             shown[word.id] = Shown(word: word, name: name, size: size, strength: shown[word.id]?.strength ?? 0, isWanted: true)
         }
         isFading = isLate; clear = []
+        // The biggest things get their names first, and a name with no room of its own waits.
+        let asked = words.filter { shown[$0.id]?.isWanted == true }.sorted { ($0.big, $0.size, $0.id) > ($1.big, $1.size, $1.id) }, boxes = asked.compactMap { shown[$0.id].map(Self.box) }
+        let kept = Set(Spacing.fitting(boxes, left: room.minX, top: room.minY, right: room.maxX, bottom: room.maxY).map { asked[$0].id })
+        for word in asked where !kept.contains(word.id) { shown[word.id]?.isWanted = false }
         for (id, one) in shown {
             let end = one.isWanted ? 1.0 : 0, step = end - one.strength
             let next = isStill || abs(step) < 0.02 ? end : one.strength + step * (1 - exp(-dt * (one.isWanted ? 13 : 22)))
             if next == 0, !one.isWanted { shown[id] = nil; continue }
             shown[id]?.strength = next
             if next != end { isFading = true }
-            if one.word.parts, next > 0.02, clear.count < 200 {
-                let w = one.word.isShort ? one.name.width + one.size.width + 7 : max(one.name.width, one.size.width), h = one.word.isShort ? one.name.height : one.name.height + one.size.height
-                clear.append(SIMD4(Float(one.word.x), Float(one.word.y), Float((w / 2 + 2) * next), Float((h / 2) * next)))
+            if next > 0.02, clear.count < 200 {
+                let box = Self.box(one)
+                clear.append(SIMD4(Float(box.x), Float(box.y), Float((box.halfWidth + 2) * next), Float(box.halfHeight * next)))
             }
         }
     }
+
+    private static func box(_ one: Shown) -> Spacing.Box {
+        let w = one.word.isShort ? one.name.width + one.size.width + 7 : max(one.name.width, one.size.width), h = one.word.isShort ? one.name.height : one.name.height + one.size.height
+        return Spacing.Box(x: one.word.x, y: one.word.y, halfWidth: w / 2, halfHeight: h / 2)
+    }
+    /// For tests: where every readable name is now.
+    var boxes: [Spacing.Box] { shown.values.filter { $0.strength > 0.3 }.map(Self.box) }
 
     func draw(_ encoder: MTLRenderCommandEncoder, _ pipe: MTLRenderPipelineState, _ eye: UnsafeRawPointer, _ length: Int) {
         guard let page, !shown.isEmpty else { return }
@@ -60,8 +71,7 @@ final class Letters {
         for one in shown.values where one.strength > 0.02 && letters.count < 80 {
             let word = one.word, a = Float(one.strength), white = SIMD4<Float>(1, 1, 1, a), tint = word.isGo ? SIMD4<Float>(0.824, 0.890, 0.298, a) : SIMD4<Float>(0.769, 0.855, 0.847, a)
             func put(_ line: Line, _ x: Double, _ y: Double, _ color: SIMD4<Float>) { letters.append(Letter(box: SIMD4(Float(x), Float(y), Float(line.width), Float(line.height)), page: line.page, color: color)) }
-            if word.isRow { put(one.name, word.x, word.y - one.name.height / 2, white); put(one.size, word.x + one.name.width + 7, word.y - one.size.height / 2, tint) }
-            else if word.isShort { let w = one.name.width + one.size.width + 7; put(one.name, word.x - w / 2, word.y - one.name.height / 2, white); put(one.size, word.x - w / 2 + one.name.width + 7, word.y - one.size.height / 2, tint) }
+            if word.isShort { let w = one.name.width + one.size.width + 7; put(one.name, word.x - w / 2, word.y - one.name.height / 2, white); put(one.size, word.x - w / 2 + one.name.width + 7, word.y - one.size.height / 2, tint) }
             else { let h = one.name.height + one.size.height; put(one.name, word.x - one.name.width / 2, word.y - h / 2, white); put(one.size, word.x - one.size.width / 2, word.y - h / 2 + one.name.height, tint) }
         }
         // Metal takes at most 4 KB this way, so they go in groups.

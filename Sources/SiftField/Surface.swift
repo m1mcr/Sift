@@ -5,8 +5,8 @@ extension WorldLayout {
     /// Where the parts of a strip go, from 0 to 1: each as wide as its share, with a gap, and none too thin to point at.
     public static func strip(_ sizes: [Int64], gap: Double = 0.012, least: Double = 0.022) -> [(x: Double, width: Double)] {
         let total = sizes.reduce(0.0) { $0 + Double(max($1, 0)) }
-        guard total > 0 else { return sizes.map { _ in (0, 0) } }
-        let room = max(1 - gap * Double(sizes.count - 1), 0.1), shares = sizes.map { max(Double(max($0, 0)) / total, min(least, 1 / Double(sizes.count))) }, whole = shares.reduce(0, +)
+        guard !sizes.isEmpty else { return [] }
+        let room = max(1 - gap * Double(sizes.count - 1), 0.1), shares = sizes.map { max(Double(max($0, 0)) / max(total, 1), min(least, 1 / Double(sizes.count))) }, whole = shares.reduce(0, +)
         var x = 0.0
         return shares.map { share in let w = share / whole * room; defer { x += w + gap }; return (x, w) }
     }

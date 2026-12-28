@@ -13,11 +13,11 @@ struct RootView: View {
                 TopBar(model: model).frame(height: Self.bar)
                 if !model.hasFullAccess { AccessBanner().environment(\.colorScheme, .dark).background(Theme.deep, ignoresSafeAreaEdges: []) }
                 Group {
-                    if let area = model.index { IndexPage(model: model, area: area).id(area) }
-                    else if model.isHome { if model.world.isOn { WorldHome(model: model, world: model.world) } else if model.world.mesh != nil { MeshList(model: model, world: model.world) } else { HomePage(model: model) } }
-                    else { PageFrame(model: model, page: model.page).id(model.page) }
+                    if let area = model.index { IndexPage(model: model, area: area).id(area).transition(.arriving) }
+                    else if model.isHome { Group { if model.world.isOn { WorldHome(model: model, world: model.world) } else if model.world.mesh != nil { MeshList(model: model, world: model.world) } else { HomePage(model: model) } }.transition(.arriving) }
+                    else { PageFrame(model: model, page: model.page).id(model.page).transition(.arriving) }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity).transition(.opacity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if !model.isHome, model.isScanning && !model.isQuiet || model.waiting != nil || model.isCheckingLanguages { ScanBar(model: model) }
                 if let landing = model.landing { LandingBar(model: model, landing: landing).id(landing.id) }
             }
@@ -52,6 +52,11 @@ struct RootView: View {
             if window.occlusionState.contains(.visible) { model.watcher.start() } else { model.watcher.stop() }
         }
     }
+}
+
+extension AnyTransition {
+    /// The new screen fades in once the old one has gone, so two titles are never on top of each other.
+    static var arriving: AnyTransition { .asymmetric(insertion: .opacity, removal: .identity) }
 }
 
 /// Lets the top bar move the window, and centres the window's buttons in it.

@@ -772,6 +772,33 @@ func shapesKeepEveryGrain() {
     expect(open.dots.allSatisfy { $0.x.isFinite && $0.y.isFinite && $0.r > 0 })
 }
 
+/// The headline, the strip and the cards each keep to their own room, and a new shape leaves nothing of the old one behind.
+func surfaceNeverOverlaps() {
+    let groups = [("Clean Up", 17), ("Apps", 44), ("Other hidden", 43), ("Everything else", 119), ("Trash", 0), ("Free", 14)].map { Place(id: $0.0, name: $0.0, size: Int64($0.1) * 1_000_000_000, tone: .mid) }
+    for sizes in [groups.map(\.size), [1], [0, 0, 0], [Int64.max / 4, 1, 1, 1], Array(repeating: 5, count: 7)] {
+        let parts = WorldLayout.strip(sizes)
+        expect(parts.count == sizes.count && parts.allSatisfy { $0.width > 0 && $0.x >= -0.0001 && $0.x + $0.width <= 1.0001 })
+        expect(zip(parts, parts.dropFirst()).allSatisfy { $0.x + $0.width <= $1.x + 0.0001 })
+    }
+    for aspect in [1.0, 1.4, 2.2] {
+        let figure = (top: -0.9, height: 0.6), band = (top: 0.6, height: 0.2)
+        let answer = WorldLayout.answer(groups[0], disk: groups, aspect: aspect, figure: figure, strip: band, count: 12_000)
+        expect(Set(answer.map(\.place.id)).count == answer.count)
+        for spot in answer where spot.grains > 0 {
+            guard let box = spot.box else { expect(false); continue }
+            expect(abs(spot.x) + box.width / 2 <= aspect + 0.001 && abs(spot.y) + box.height / 2 <= 1.001)
+        }
+        // Quick changes, one on top of another: at the end only the last shape's grains are left.
+        let card = WorldLayout.one(groups[0], next: Array(groups[1...3]), kept: [groups[4]], going: [groups[5]], aspect: aspect, count: 6_000)
+        var shape = Arrangement(answer), slots = Deal(from: Arrangement(), [], to: shape).dot
+        for spots in [card, answer, card] { let next = Arrangement(spots), deal = Deal(from: shape, slots, to: next); shape = next; slots = deal.dot }
+        let rest = Deal(settling: slots, in: shape).dot
+        expect(rest.count == shape.dots.count && Set(rest).count == rest.count && !rest.contains(Deal.none))
+    }
+    let boxes = [Spacing.Box(x: 50, y: 50, halfWidth: 30, halfHeight: 10), .init(x: 70, y: 55, halfWidth: 30, halfHeight: 10), .init(x: 50, y: 90, halfWidth: 30, halfHeight: 10), .init(x: 5, y: 150, halfWidth: 30, halfHeight: 10)]
+    expect(Spacing.fitting(boxes, left: 0, top: 0, right: 200, bottom: 200) == [0, 2])
+}
+
 func hugeSizesDoNotOverflow() {
     let group = DuplicateGroup(id: "x", size: Int64.max - 1, paths: ["/a", "/b", "/c"])
     expect(group.wasted > 0 && group.whole > 0 && group.wasted + group.whole > 0)
@@ -826,11 +853,12 @@ func hugeSizesDoNotOverflow() {
         try damagedHistoryIsKept()
         await toolsCannotHangSift()
         hugeSizesDoNotOverflow()
+        surfaceNeverOverlaps()
         questionsGiveNothingAway()
         shapesKeepEveryGrain()
         try savedScansAreOnlyKeptWhole()
         try changesComeFromRealDays()
-        print(failures == 0 ? "All 43 checks passed" : "\(failures) expectations failed")
+        print(failures == 0 ? "All 44 checks passed" : "\(failures) expectations failed")
         exit(failures == 0 ? 0 : 1)
     }
 }

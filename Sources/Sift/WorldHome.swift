@@ -26,7 +26,7 @@ struct WorldHome: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        Group { if world.mesh == nil, world.stop == .answer { AnswerView(model: model, world: world) } else { map } }
+        Group { if world.mesh == nil, world.stop == .answer { AnswerView(model: model, world: world).transition(.arriving) } else { map.transition(.arriving) } }
             .environment(\.colorScheme, .dark)
             .focusable().focused($isFocused).focusEffectDisabled()
             .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in guard world.mesh == nil else { return .ignored }; world.step(press.key == .rightArrow ? 1 : -1); return .handled }
@@ -68,7 +68,7 @@ struct WorldHome: View {
             Text("\(bytes(model.diskFree)) free. One grain is about \(bytes(world.grain))").monospacedDigit().foregroundStyle(Theme.soft).lineLimit(1).minimumScaleFactor(0.8)
             Spacer(minLength: 12)
             if model.found != nil { Button("Choose What Goes") { world.openMesh() }.buttonStyle(.quiet) }
-            Button("Zoom Out") { world.home() }.buttonStyle(.quiet).help("Back to the answer (↑ or Esc)")
+            Button("Home") { world.home() }.buttonStyle(.quiet).help("Back to what could go (↑ or Esc)")
         }
     }
 

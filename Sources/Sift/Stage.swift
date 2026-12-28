@@ -407,7 +407,7 @@ final class Stage: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
         }
 
         let isSettling = now - since < 0.30 && !isStill && !isHidden
-        letters.place(words(isSettling), dt, isStill: isStill || isHidden, pixels: Double(view.pixels))
+        letters.place(words(isSettling), dt, isStill: isStill || isHidden, pixels: Double(view.pixels), in: area.insetBy(dx: -8, dy: -4))
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = texture; pass.colorAttachments[0].loadAction = .clear; pass.colorAttachments[0].storeAction = .store; pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
@@ -461,32 +461,46 @@ final class Stage: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
 
     /// Names appear once there is room to read them, and the grains part around them.
     private func words(_ isSettling: Bool) -> [Letters.Word] {
-        guard picture.kind != .rest, picture.kind != .figure, picture.kind != .bars else { return [] }
+        // Beside a list, the list has the names. On a card, the card does.
+        guard picture.kind == .disk || picture.kind == .sieve else { return [] }
         var found: [Letters.Word] = []
         let limit = Double(min(area.width, area.height))
         func isOpen(_ i: Int) -> Bool { let spot = spots[i]; return spot.grains == 0 && (spot.depth == 0 || spot.radius * eye.zoom * 2 > limit * 0.82) }
         for (index, spot) in spots.enumerated() where found.count < 60 && !isSettling {
-            if picture.kind == .layers, spot.depth == 0 {
-                guard let box = spot.box else { continue }
-                let at = screen(spot.x - box.width / 2, spot.y - box.height / 2)
-                if at.y > area.minY + 14, at.y < area.maxY { found.append(Letters.Word(id: spot.place.id, name: spot.place.name, size: spot.place.size, isGo: true, big: 13, room: Double(area.width) - 90, x: Double(at.x) + 2, y: Double(at.y) - 11, isRow: true)) }
-                continue
-            }
-            if picture.kind == .disk || picture.kind == .list {
+            if picture.kind == .disk {
                 guard spot.depth > 0, !isOpen(index) else { continue }
                 if let parent = spot.parent, !isOpen(parent) { continue }
             }
             let at = screen(spot.x, spot.y), r = spot.radius * eye.zoom, shift = leafOf[index].map { leaves[$0].shift } ?? .zero
             let wide = spot.box.map { $0.width * eye.zoom / 2 } ?? r * 0.9, tall = spot.box.map { $0.height * eye.zoom / 2 } ?? r
             guard wide > 27, tall > (spot.box == nil ? 27 : 13), Double(at.x) + wide > 0, Double(at.x) - wide < Double(bounds.width), at.y > -20, at.y < bounds.height + 20 else { continue }
-            if picture.kind == .layers, at.y < area.minY + 8 || at.y > area.maxY - 8 { continue }
             if picture.kind == .disk, picture.focus > 0, let leaf = leafOf[index], leaves[leaf].light < 0.3 { continue }
             let isGroup = spot.grains == 0
-            let big = isGroup ? 15.0 : picture.kind == .disk && spot.depth == 1 || picture.kind == .one ? min(max((r * 0.17).rounded(), 12), 26) : min(max((r * 0.14).rounded(), 11), 18)
+            let big = isGroup ? 15.0 : picture.kind == .disk && spot.depth == 1 ? min(max((r * 0.17).rounded(), 12), 26) : min(max((r * 0.14).rounded(), 11), 18)
             found.append(Letters.Word(id: spot.place.id, name: spot.place.name, size: spot.place.size, isGo: spot.place.tone == .go || spot.place.tone == .gone, big: big, room: isGroup ? max(r * 1.5, 84) : wide * 2 - 10,
-                                      x: Double(at.x) + Double(shift.x), y: Double(at.y) + Double(shift.y) + (isGroup ? r * 0.79 : 0), isRow: false, isShort: spot.box != nil && tall < 24, parts: !isGroup))
+                                      x: Double(at.x) + Double(shift.x), y: Double(at.y) + Double(shift.y) + (isGroup ? r * 0.79 : 0), isShort: spot.box != nil && tall < 24))
         }
         return found
+    }
+
+    /// For tests: what the chip really holds. At rest there is one shape, and every grain is part of it.
+    struct Audit: Sendable { var kind = Tableau.Kind.rest, wanted = 0, drawn = 0, away = 0, faint = 0, waiting = 0, names: [Spacing.Box] = [] }
+    func audit() -> Audit {
+        var found = Audit(); let done = DispatchSemaphore(value: 0)
+        post { [self] in
+            defer { done.signal() }
+            found.kind = picture.kind; found.waiting = pending.count; found.names = letters.boxes; found.wanted = spots.reduce(0) { $0 + $1.grains }
+            guard let state, let goals, count > 0, let copy = kit.device.makeBuffer(length: Self.stateStride * count, options: .storageModeShared), let commands = kit.queue.makeCommandBuffer(), let encoder = commands.makeBlitCommandEncoder() else { return }
+            encoder.copy(from: state, sourceOffset: 0, to: copy, destinationOffset: 0, size: copy.length); encoder.endEncoding(); commands.commit(); commands.waitUntilCompleted()
+            let goal = goals.contents().bindMemory(to: Goal.self, capacity: count)
+            for i in 0..<count {
+                let s = (copy.contents() + i * Self.stateStride).bindMemory(to: Float.self, capacity: 12), alpha = s[7]
+                if goal[i].r < 0 { if alpha > 0.01 { found.faint += 1 }; continue }
+                found.drawn += 1
+                if abs(s[0] - goal[i].x) + abs(s[1] - goal[i].y) > 0.002 { found.away += 1 }
+            }
+        }
+        done.wait(); return found
     }
 
     /// For tests: draws what is on screen now into a picture, without the window.
