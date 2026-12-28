@@ -487,6 +487,12 @@ extension Model {
         open(.overview); world.openAim(target); objectWillChange.send()
     }
 
+    /// From the warning. If results are still being opened, it waits for them.
+    func showSpace() {
+        guard clean == nil, isRestoring else { needSpace(); return }
+        Task { for _ in 0..<50 where isRestoring { try? await Task.sleep(for: .milliseconds(100)) }; needSpace() }
+    }
+
     /// Goes home and hangs the mesh there.
     func setMesh() {
         guard clean != nil else { open(.overview); return }

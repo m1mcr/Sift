@@ -1,6 +1,7 @@
 import SiftCore
 import SiftField
 import SwiftUI
+import UserNotifications
 
 /// The window: one petrol surface with the disk on it as grains. Pages lay their lists over it.
 struct RootView: View {
@@ -14,13 +15,14 @@ struct RootView: View {
         .tint(Theme.control)
         .onExitCommand { model.back() }
         .sheet(item: $model.request) { RemovalSheet(model: model, request: $0) }
+        .sheet(isPresented: $model.isSettingWarning) { SpaceSheet(model: model, space: model.space) }
         .asks(model, inReview: false)
         .alert(item: $model.notice) { Alert(title: Text($0.title), message: Text($0.message)) }
         .frame(minWidth: 820, minHeight: 540)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshDisk(); model.checkTrash()
         }
-        .onAppear { model.restore() }
+        .onAppear { model.restore(); NoteReader.shared.model = model; UNUserNotificationCenter.current().delegate = NoteReader.shared }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { note in
             guard let window = note.object as? NSWindow, window.identifier?.rawValue.contains("main") == true else { return }
             if window.occlusionState.contains(.visible) { model.watcher.start() } else { model.watcher.stop() }

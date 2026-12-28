@@ -21,7 +21,8 @@ struct HomeView: View {
                     Spacer(minLength: 8)
                     if model.world.isOn { Button("Map") { world.openMap() }.buttonStyle(.quiet).help("The same grains as a map you can zoom into (or pinch)") }
                     SweepPair(model: model)
-                    if model.found != nil { Button { model.scan() } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.quiet).lit(model.spot == "scan").disabled(model.isScanning).help("Scan again (⌘R)").accessibilityLabel("Scan again") }
+                    Button { model.isSettingWarning = true } label: { Image(systemName: "bell").frame(height: 16) }.buttonStyle(.quiet).lit(model.spot == "warn").help("Tell me when space is low").accessibilityLabel("Low space warning")
+                    if model.found != nil { Button { model.scan() } label: { Image(systemName: "arrow.clockwise").frame(height: 16) }.buttonStyle(.quiet).lit(model.spot == "scan").disabled(model.isScanning).help("Scan again (⌘R)").accessibilityLabel("Scan again") }
                 }
                 .padding(.bottom, isSmall ? 6 : 12)
                 RowsView(model: model, world: world, hover: world.hover, places: world.root.children, slots: max(world.root.children.count, 1), most: world.root.children.map(\.size).max() ?? 0).frame(maxHeight: CGFloat(max(world.root.children.count, 1)) * 58)

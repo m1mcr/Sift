@@ -4,7 +4,9 @@ import SiftField
 
 // Plain checks instead of Swift Testing, whose macros ship only with Xcode.
 nonisolated(unsafe) var failures = 0
+private var tried = 0
 func expect(_ ok: Bool, line: Int = #line) {
+    tried += 1
     if !ok { failures += 1; print("FAILED at line \(line)") }
 }
 
@@ -1004,6 +1006,7 @@ func hugeSizesDoNotOverflow() {
         try await limitedAccessSkipsProtectedFolders()
         judgesApps()
         rowsKeepToScale()
+        lowSpaceWarnsOnce()
         runningAppsAreNotCalledUnused()
         leftoverMatchingIsCautious()
         missingProgramDetection()
@@ -1049,7 +1052,7 @@ func hugeSizesDoNotOverflow() {
         growthComparesLikeWithLike()
         try macInstallersPassOnlyAsThemselves()
         try await systemDataAddsUp()
-        print(failures == 0 ? "All 50 checks passed" : "\(failures) expectations failed")
+        print(failures == 0 ? "All \(tried) expectations passed" : "\(failures) of \(tried) expectations failed")
         exit(failures == 0 ? 0 : 1)
     }
 }
@@ -1067,4 +1070,19 @@ func rowsKeepToScale() {
     expect(abs(Double(laid[1].grains) / Double(laid[0].grains) - 0.5) < 0.05)
     // A later part of a long list keeps the scale of the whole.
     expect(WorldLayout.rows([Place(id: "b", name: "", size: 50, tone: .pale)], trail: trail, slots: 2, most: 100, aspect: 9).spots.last!.grains == laid[1].grains)
+}
+
+func lowSpaceWarnsOnce() {
+    let start = Date(timeIntervalSince1970: 1_800_000_000), G: Int64 = 1_000_000_000
+    func at(_ hours: Double) -> Date { start.addingTimeInterval(hours * 3600) }
+    var rule = LowSpace(limit: 10 * G)
+    expect(!rule.check(free: nil, now: start) && !rule.check(free: -1, now: start) && !rule.check(free: 10 * G, now: start))
+    expect(rule.check(free: 9 * G, now: start)); expect(!rule.check(free: 8 * G, now: at(3)))
+    // Hovering around the limit isn't news. Real room in between is.
+    expect(!rule.check(free: 10 * G + 1, now: at(6)) && !rule.check(free: 9 * G, now: at(9)))
+    expect(!rule.check(free: 12 * G, now: at(12)) && rule.check(free: 9 * G, now: at(15)))
+    expect(!rule.check(free: 1, now: at(15 + 71)) && rule.check(free: 1, now: at(15 + 73)))
+    // A clock that went back doesn't silence it for good.
+    expect(rule.check(free: 1, now: at(-9000)))
+    var none = LowSpace(limit: 0); expect(!none.check(free: 0, now: start))
 }

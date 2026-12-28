@@ -64,6 +64,8 @@ struct Notice: Identifiable {
 
     /// The group of grains under the pointer.
     @Published var hovered: String?
+    @Published var isSettingWarning = false
+    let space = SpaceModel()
     private var pointed: String?
     /// The pointer leaving a group only undoes what the pointer did, so it can't undo the arrow keys.
     func point(at group: String, _ isInside: Bool) {

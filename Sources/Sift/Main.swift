@@ -6,6 +6,7 @@ import SwiftUI
     /// Must stay synchronous: starting SwiftUI from an async main blocks the main actor for good.
     @MainActor static func main() {
         ScanAccess.disableCloudDownloads()
+        if CommandLine.arguments.contains("--check-space") { SpaceWatch.run() }
         if CommandLine.arguments.contains("--report") {
             Task.detached { await printReport(); exit(0) }
             dispatchMain()
@@ -61,6 +62,7 @@ struct SiftApp: App {
                     Button("Choose What Goes") { model.setMesh() }.disabled(model.clean == nil).keyboardShortcut("e")
                     Button("Choose One at a Time") { model.startDeck() }.keyboardShortcut("d")
                     Divider()
+                    Button("Low Space Warning…") { model.isSettingWarning = true }
                     Button("Is This Safe to Delete?…") { model.askAboutChoice() }.keyboardShortcut("j")
                 }
                 CommandGroup(before: .toolbar) {
