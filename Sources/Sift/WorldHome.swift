@@ -64,7 +64,7 @@ struct WorldHome: View {
                     }
                     if world.mesh != nil { MeshPanel(world: world).frame(width: 268) }
                 } }
-                WorldCard(model: model, world: world, hover: world.hover)
+                WorldCard(model: model, world: world, hover: world.hover).noGrains()
             }
         }
     }

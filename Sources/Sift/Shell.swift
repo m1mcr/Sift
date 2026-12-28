@@ -32,7 +32,7 @@ struct RootView: View {
     private var screen: some View {
         ZStack(alignment: .top) {
             VStack(spacing: 0) {
-                TopBar(model: model).frame(height: Self.bar)
+                TopBar(model: model).frame(height: Self.bar).noGrains()
                 if !model.hasFullAccess { AccessBanner().environment(\.colorScheme, .dark).background(Theme.deep, ignoresSafeAreaEdges: []) }
                 Group {
                     if let area = model.index { IndexPage(model: model, area: area).id(area) }
@@ -180,7 +180,7 @@ struct IndexPage: View {
                     }
                     .padding(.horizontal, 32).padding(.vertical, 18)
                 }
-                .scrollBounceBehavior(.basedOnSize)
+                .scrollBounceBehavior(.basedOnSize).noGrains()
             }
         }
         .clipped()
@@ -289,7 +289,7 @@ struct PageFrame: View {
                 .buttonStyle(.quiet)
                 if model.world.isOn { Color.clear.frame(height: 2) } else if page.share != nil || page == .explorer { PageStrip(model: model, height: isTight ? 34 : 44).padding(.top, isTight ? 4 : 8) }
             }
-            .padding(.horizontal, 32).padding(.bottom, 14).environment(\.colorScheme, .dark)
+            .padding(.horizontal, 32).padding(.bottom, 14).environment(\.colorScheme, .dark).noGrains()
             HStack(spacing: 0) {
             if model.pageHasWorld { WorldPane(model: model, world: model.world, hover: model.world.hover).frame(minWidth: 236, idealWidth: 300, maxWidth: 300) }
             ScrollViewReader { reader in
@@ -308,7 +308,7 @@ struct PageFrame: View {
     }
 
     @ViewBuilder private var content: some View {
-        if let deck = model.deck { DeckView(model: model, deck: deck) } else if turn.isListed { list } else { Color.clear.onAppear { DispatchQueue.main.async { turn.isListed = true } } }
+        if let deck = model.deck { DeckView(model: model, deck: deck) } else if turn.isListed { list.noGrains() } else { Color.clear.onAppear { DispatchQueue.main.async { turn.isListed = true } } }
     }
 
     @ViewBuilder private var list: some View {

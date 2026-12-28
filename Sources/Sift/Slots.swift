@@ -34,4 +34,6 @@ struct SlotKey: PreferenceKey {
 }
 extension View {
     func grainSlot() -> some View { anchorPreference(key: SlotKey.self, value: .bounds) { $0 } }
+    /// Keeps no room for grains in here, so SwiftUI needn't look through all of it on every change.
+    func noGrains() -> some View { preference(key: SlotKey.self, value: nil) }
 }

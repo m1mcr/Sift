@@ -15,7 +15,7 @@ struct HomeView: View {
                     if model.waiting != nil { ProgressView().controlSize(.small); Button("Stop") { model.stopWaiting() }.buttonStyle(.quiet) }
                 }
                 .frame(height: 24)
-                Questions(model: model, world: world, isSmall: isSmall).padding(.top, isSmall ? 6 : 16).padding(.bottom, isSmall ? 14 : 30)
+                Questions(model: model, world: world, isSmall: isSmall).padding(.top, isSmall ? 6 : 16).padding(.bottom, isSmall ? 14 : 30).noGrains()
                 HStack(spacing: 8) {
                     Text("Your disk").font(Theme.display(isSmall ? 18 : 22)).foregroundStyle(.white).lineLimit(1).accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 8)
@@ -24,7 +24,7 @@ struct HomeView: View {
                     Button { model.isSettingWarning = true } label: { Image(systemName: "bell").frame(height: 16) }.buttonStyle(.quiet).lit(model.spot == "warn").help("Tell me when space is low").accessibilityLabel("Low space warning")
                     if model.found != nil { Button { model.scan() } label: { Image(systemName: "arrow.clockwise").frame(height: 16) }.buttonStyle(.quiet).lit(model.spot == "scan").disabled(model.isScanning).help("Scan again (⌘R)").accessibilityLabel("Scan again") }
                 }
-                .padding(.bottom, isSmall ? 6 : 12)
+                .padding(.bottom, isSmall ? 6 : 12).noGrains()
                 RowsView(model: model, world: world, hover: world.hover, places: world.root.children, slots: max(world.root.children.count, 1), most: world.root.children.map(\.size).max() ?? 0).frame(maxHeight: CGFloat(max(world.root.children.count, 1)) * 58)
                 Spacer(minLength: 0)
             }
@@ -148,6 +148,7 @@ struct RowsView: View {
                         .accessibilityHint(place.opens ? "Opens it" : pick == nil ? "" : "Selects it").accessibilityAddTraits(isPicked ? .isSelected : [])
                     }
                 }
+                .noGrains()
             }
             .contentShape(Rectangle())
             .simultaneousGesture(MagnifyGesture().onChanged { pinch in if world.isOn, !world.isMap, pinch.magnification > 1.12 { world.openMap() } })
