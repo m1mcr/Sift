@@ -226,13 +226,13 @@ private struct MeshPanel: View {
                         ForEach(Mesh.choices, id: \.self) { advice in
                             Toggle(isOn: Binding { mesh.labels.contains(advice) } set: { if $0 { world.mesh?.labels.insert(advice) } else { world.mesh?.labels.remove(advice) } }) { SafetyBadge(advice: advice) }.toggleStyle(GrainTick())
                         }
-                        Label("macOS and locked items never pass", systemImage: "lock.fill").font(.callout).foregroundStyle(Theme.soft)
                     }
                     if !mesh.kept.isEmpty || !mesh.added.isEmpty { Button("Forget what I dragged") { world.mesh?.forgetHands() }.buttonStyle(.quiet) }
                 }
                 .padding(.vertical, 6)
             }
             .scrollBounceBehavior(.basedOnSize).scrollIndicators(.never)
+            Label("macOS and locked items never pass", systemImage: "lock.fill").font(.callout).foregroundStyle(Theme.soft).lineLimit(1).minimumScaleFactor(0.85).padding(.top, 8)
             Button { world.review() } label: { Text(passing.isEmpty ? "Nothing to review" : "Review \(passing.count) \(passing.count == 1 ? "thing" : "things")…").frame(maxWidth: .infinity).padding(.vertical, 3) }
                 .buttonStyle(.main).disabled(passing.isEmpty || world.model.isRemoving).padding(.top, 10).keyboardShortcut(.defaultAction)
         }

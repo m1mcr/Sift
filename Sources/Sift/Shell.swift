@@ -30,7 +30,7 @@ struct RootView: View {
                         LinearGradient(colors: [Theme.deep, Theme.depth], startPoint: .top, endPoint: .bottom)
                         WindowHandle().frame(height: Self.bar)
                         if model.world.isOn { WorldLayer(model: model, world: model.world, monitor: model.monitor, area: slots[.world].map { space[$0] }) }
-                        else { GrainField(spec: spec, area: slots[spec.shape].map { space[$0] }).accessibilityHidden(true) }
+                        else { GrainField(spec: spec, area: slots[spec.shape].map { space[$0] }).opacity(model.isHome && model.world.mesh != nil ? 0 : 1).accessibilityHidden(true) }
                     }
                 }
             }
