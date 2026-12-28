@@ -59,6 +59,8 @@ struct SiftApp: App {
                     Divider()
                     Button("Choose What Goes") { model.setMesh() }.disabled(model.clean == nil).keyboardShortcut("e")
                     Button("Choose One at a Time") { model.startDeck() }.keyboardShortcut("d")
+                    Divider()
+                    Button("Is This Safe to Delete?…") { model.askAboutChoice() }.keyboardShortcut("j")
                 }
                 CommandGroup(before: .toolbar) {
                     Button(model.world.isPlain ? "Show the World" : "Plain View") { model.world.isPlain.toggle(); model.objectWillChange.send() }.keyboardShortcut("l").disabled(!World.canDraw)

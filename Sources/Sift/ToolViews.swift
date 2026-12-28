@@ -37,11 +37,12 @@ struct RemovalSheet: View {
             HStack {
                 Text("\(count) selected, \(bytes(size))").foregroundStyle(.secondary)
                 Spacer()
+                AskButton { model.askAboutChoice() }
                 Button("Cancel") { model.request = nil }.keyboardShortcut(.cancelAction)
                 Button("Move to Trash") { model.confirmRemoval() }.buttonStyle(.main).disabled(count == 0)
             }
         }
-        .padding(20).frame(width: 700, height: 480).background(Theme.surface).tint(Theme.control)
+        .padding(20).frame(width: 700, height: 480).background(Theme.surface).tint(Theme.control).asks(model, inReview: true)
     }
 
     private func line(_ id: String, _ title: String, _ size: Int64, _ advice: Advice) -> some View {
@@ -54,6 +55,7 @@ struct RemovalSheet: View {
             }
         }
         .toggleStyle(GrainTick(goes: true)).listRowSeparator(.hidden)
+        .contextMenu { if !id.hasPrefix("languages:") { Button("Is This Safe to Delete?…") { model.askAbout(paths: [(id, size)]) }; Button("Show in Finder") { Model.reveal(id) } } }
     }
 }
 
@@ -247,7 +249,7 @@ struct CleanupPage: View {
         }
         .toggleStyle(GrainTick(goes: true)).disabled(!model.canClean(item))
         .overlay(alignment: .trailing) { if let path = item.parts.first?.path { openButton(item, path) } }
-        .contextMenu { if let path = item.parts.first?.path { Button("Show in Finder") { Model.reveal(path) } } }
+        .contextMenu { if let path = item.parts.first?.path { Button("Is This Safe to Delete?…") { if let pick = model.pick(item) { model.askAbout([pick]) } }; Button("Show in Finder") { Model.reveal(path) } } }
         .plainRow()
     }
 }
@@ -340,7 +342,7 @@ struct DuplicatesPage: View {
                                 }
                             }
                             .toggleStyle(GrainTick(goes: true)).disabled(group.managed.contains(path))
-                            .contextMenu { Button("Show in Finder") { Model.reveal(path) } }
+                            .contextMenu { Button("Is This Safe to Delete?…") { model.askAbout(paths: [(path, group.size)]) }; Button("Show in Finder") { Model.reveal(path) } }
                             .plainRow()
                         }
                     }

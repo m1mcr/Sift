@@ -14,6 +14,8 @@ struct Tableau: Equatable, Sendable {
     var focus = 0
     /// Where the sieve hangs, from -1 at the top to 1 at the bottom.
     var line: Double?
+    /// What one grain stands for, or 0 to work it out.
+    var scale: Int64 = 0
     /// Drawn as text made of grains, by spot.
     var words: [Int: Words] = [:]
     struct Words: Equatable, Sendable { let text: String; let grains: Int }
@@ -61,6 +63,8 @@ final class Stage: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
     private let kit: Kit
     /// Called on the main thread when the graphics chip keeps failing.
     var failed: (@Sendable () -> Void)?
+    /// Called, on the drawing thread, with the place a hand has zoomed into.
+    var steered: (@Sendable (String) -> Void)?
 
     init?(kit: Kit? = Stage.kit) {
         guard let kit else { return nil }
@@ -104,7 +108,7 @@ final class Stage: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
     private struct Swap { let goals: MTLBuffer, source: MTLBuffer, count: Int, shape: Arrangement, picture: Tableau, carry: (scale: Float, shift: SIMD2<Float>), isFirst: Bool, isQuiet: Bool, falls: Bool }
 
     /// Takes on a new shape. `make` runs to one side, and `done` hears how big each grain is once it's ready.
-    func show(_ key: Int, in area: CGRect, still: Bool, isNear: Bool, make: @escaping @Sendable () -> Tableau, done: @escaping @Sendable (Tableau) -> Void) {
+    func show(in area: CGRect, still: Bool, isNear: Bool, make: @escaping @Sendable () -> Tableau, done: @escaping @Sendable (Tableau, Int64) -> Void) {
         maker.async { [self] in
             let picture = make(), old = shape, oldKind = shapeKind
             let outlines = picture.words.reduce(into: [Int: Arrangement.Outline]()) { found, word in
@@ -115,7 +119,8 @@ final class Stage: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
             guard let swap = pack(deal, new, picture, from: old, isQuiet: false, falls: picture.kind == .sieve && oldKind == .sieve || picture.kind == .one && oldKind == .one) else { return }
             shape = new; slots = deal.dot; shapeKind = picture.kind; asked += 1
             post { self.take(swap, area: area, still: still, isNear: isNear) }
-            done(picture)
+            let grains = Int64(max(new.dots.count, 1)), leaves = picture.spots.filter { $0.grains > 0 }
+            done(picture, picture.scale > 0 ? picture.scale : max(leaves.reduce(Int64(0)) { Saturating.add($0, $1.place.size) } / grains, 1))
             // Doubled grains are only there for the journey.
             if deal.dot.count > new.dots.count {
                 let turn = asked
@@ -237,7 +242,20 @@ final class Stage: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
         return spot.grains > 0 ? View(x: spot.x, y: spot.y, zoom: limit * 0.97, midX: mid.x, midY: mid.y)
             : View(x: spot.x, y: spot.y - spot.radius * WorldLayout.inner.lift, zoom: limit / WorldLayout.inner.reach * 0.98, midX: mid.x, midY: mid.y)
     }
+    private var steersAfter = false, inside = ""
+    /// Works out which place the view is in now, and says so when that changes.
+    private func steer() {
+        guard picture.kind == .disk, !spots.isEmpty else { return }
+        var focus = 0
+        let limit = Double(min(area.width, area.height))
+        for (index, spot) in spots.enumerated() where spot.depth > 0 && spot.parent == focus && (spot.place.opens || !spot.place.children.isEmpty) {
+            if spot.radius * eye.zoom * 2 > limit * 0.9, spot.contains(eye.x, eye.y) { focus = index }
+        }
+        let id = spots[focus].place.id
+        if id != inside { inside = id; steered?(id) }
+    }
     private func fly(to index: Int, at once: Bool = false) {
+        steersAfter = false; if spots.indices.contains(index) { inside = spots[index].place.id }
         let end = home(for: index)
         if once || isStill || eye.zoom <= 1 { eye = end; aim = nil } else { if aim == nil { aimed = CACurrentMediaTime() }; aim = end }
         publish()
@@ -252,20 +270,20 @@ final class Stage: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
         let z = eye.zoom * pow(end.zoom / eye.zoom, k), left = (1 / z - 1 / end.zoom) / (1 / eye.zoom - 1 / end.zoom)
         let part = left.isFinite && abs(end.zoom / eye.zoom - 1) > 0.01 ? 1 - left : k
         eye = View(x: eye.x + (end.x - eye.x) * part, y: eye.y + (end.y - eye.y) * part, zoom: z, midX: eye.midX + (end.midX - eye.midX) * k, midY: eye.midY + (end.midY - eye.midY) * k)
-        if abs(end.zoom / eye.zoom - 1) < 0.0006, hypot(end.x - eye.x, end.y - eye.y) * eye.zoom < 0.25, hypot(end.midX - eye.midX, end.midY - eye.midY) < 0.25 { eye = end; aim = nil }
+        if abs(end.zoom / eye.zoom - 1) < 0.0006, hypot(end.x - eye.x, end.y - eye.y) * eye.zoom < 0.25, hypot(end.midX - eye.midX, end.midY - eye.midY) < 0.25 { eye = end; aim = nil; if steersAfter { steersAfter = false; steer() } }
         publish()
     }
 
     // MARK: Hands. The view calls these with what the hand did, and the next frame shows it.
 
     /// What the pointer needs to know about what is on screen, for the main thread.
-    struct Sight: Sendable { var spots: [Spot] = [], picture = Tableau(), view = View(), area = CGRect.zero }
+    struct Sight: Sendable { var spots: [Spot] = [], tableau = Tableau(), view = View(), area = CGRect.zero }
     private let lock = NSLock()
     private var seen = Sight()
     var sight: Sight { lock.lock(); defer { lock.unlock() }; return seen }
-    private func publish() { lock.lock(); seen = Sight(spots: spots, picture: picture, view: eye, area: area); lock.unlock() }
+    private func publish() { lock.lock(); seen = Sight(spots: spots, tableau: picture, view: eye, area: area); lock.unlock() }
 
-    func pan(_ dx: Double, _ dy: Double) { post { [self] in eye.x -= dx / eye.zoom; eye.y -= dy / eye.zoom; aim = nil; keepClose(); wake(0.05) } }
+    func pan(_ dx: Double, _ dy: Double) { post { [self] in eye.x -= dx / eye.zoom; eye.y -= dy / eye.zoom; aim = nil; keepClose(); steer(); wake(0.05) } }
     func zoom(by factor: Double, around point: CGPoint) {
         guard factor.isFinite, factor > 0 else { return }
         post { [self] in
@@ -275,7 +293,7 @@ final class Stage: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
             let x = from.x + (Double(point.x) - from.midX) / from.zoom, y = from.y + (Double(point.y) - from.midY) / from.zoom
             eye.zoom = min(max(from.zoom * factor, fit * 0.9), most)
             eye.x = x - (Double(point.x) - eye.midX) / eye.zoom; eye.y = y - (Double(point.y) - eye.midY) / eye.zoom
-            keepClose(); wake(0.05)
+            keepClose(); steer(); wake(0.05)
         }
     }
     /// One smooth step in or out. Going out, the middle of the disk comes back into view.
@@ -286,7 +304,8 @@ final class Stage: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
             let part = factor < 1 ? min(max((zoom - fit) / max(from.zoom - fit, 0.001), 0), 1) : 1
             if aim == nil { aimed = CACurrentMediaTime() }
             aim = View(x: from.x * part, y: from.y * part, zoom: zoom, midX: from.midX, midY: from.midY)
-            if isStill, let end = aim { eye = end; aim = nil; publish() }
+            steersAfter = true
+            if isStill, let end = aim { eye = end; aim = nil; publish(); steersAfter = false; steer() }
             wake(1)
         }
     }

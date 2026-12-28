@@ -133,3 +133,8 @@ public struct Deal: Sendable {
         dot = shape.dots.indices.map(UInt32.init); source = first
     }
 }
+
+/// Adding sizes that together might be more than a number can hold.
+public enum Saturating {
+    public static func add(_ a: Int64, _ b: Int64) -> Int64 { let (sum, isOver) = a.addingReportingOverflow(b); return isOver ? .max : sum }
+}

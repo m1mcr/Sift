@@ -150,6 +150,7 @@ struct PickList<Footer: View>: View {
             if picks.count == 1, canOpen(first) { Button(first.isFolder() ? "Look Inside" : "Open Its Folder") { open(first) } }
             Button("Show in Finder") { Model.reveal(picks.map(path)) }
             Button("Copy Path") { Model.copy(picks.map(path).joined(separator: "\n")) }
+            Button("Is This Safe to Delete?…") { model.askAbout(picks) }
             if let app = first.app, picks.count == 1 { protect(app) }
             if canRemove {
                 Divider()
@@ -175,6 +176,7 @@ struct PickList<Footer: View>: View {
         return ActionBar(title: one.map { $0.size.map { size in "\(one!.name), \(bytes(size))" } ?? $0.name } ?? "\(picked.count) selected" + (size > 0 ? ", \(bytes(size))" : ""),
                          lines: one?.notes() ?? [], warnings: warnings, isBusy: model.isRemoving) {
             if let one, canOpen(one) { Button(one.isFolder() ? "Look Inside" : "Open Its Folder") { open(one) }.fixedSize() }
+            AskButton { model.askAbout(picked) }.fixedSize()
             Button("Show in Finder") { Model.reveal(picked.map(path)) }.fixedSize()
             if let app = one?.app { protect(app).fixedSize() }
             if canRemove { Button("Remove…") { model.askToRemove(picked) }.buttonStyle(.main).fixedSize().disabled(locks.count == picked.count || model.isRemoving) }

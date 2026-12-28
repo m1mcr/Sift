@@ -72,10 +72,25 @@ struct Notice: Identifiable {
     /// The disk in groups that never overlap.
     @Published private(set) var shares: [Share] = []
     /// Going through a list one thing at a time, when that's open.
-    @Published var deck: Deck?
+    @Published var deck: Deck? { didSet { if deck == nil { deliverHeld() } } }
     /// What the last removal or Put Back did.
     @Published var landing: Landing?
-    private var scannedAt = Date.distantPast
+    var scannedAt = Date.distantPast
+    /// Whether the results on screen come from a scan made since Sift was opened, and when they are from.
+    @Published var isFresh = false
+    @Published var shownDate: Date?
+    @Published var isRestoring = false
+    /// Looking again behind results that are already on screen.
+    @Published var isQuiet = false
+    @Published var pastScans: [PastScan] = []
+    @Published var change: (since: Date, free: Int64, grew: [Change])?
+    /// A review that waits for a new scan.
+    @Published var waiting: (() -> Void)?
+    var held: Results?, keepsChoices = false
+    @Published var keepsResults = UserDefaults.standard.object(forKey: "keepsResults") as? Bool ?? true { didSet { UserDefaults.standard.set(keepsResults, forKey: "keepsResults"); if !keepsResults { try? Saved.clear() } } }
+    private(set) lazy var watcher = Watcher { [weak self] in self?.touched($0) }
+    /// Records whose files are still in the Trash. Checked to one side, since a slow disk would otherwise hold up the window.
+    @Published private(set) var inTrash: Set<UUID> = []
 
     var isHome: Bool { index == nil && page == .overview }
 
@@ -137,10 +152,11 @@ struct Notice: Identifiable {
     @Published var diskFree: Int64 = 0
     @Published var clean: [CleanItem]?
     @Published var chosen: Set<String> = []
-    @Published var request: RemovalRequest?
+    @Published var request: RemovalRequest? { didSet { if request == nil { deliverHeld() } } }
     @Published var requestChosen: Set<String> = []
     @Published var notice: Notice?
-    @Published var isRemoving = false
+    @Published var asking: Asking?
+    @Published var isRemoving = false { didSet { if !isRemoving { deliverHeld() } } }
     @Published var history = History.load()
     @Published var folder = NSHomeDirectory()
     @Published var entries: [FolderEntry] = []
@@ -178,7 +194,17 @@ struct Notice: Identifiable {
     private var task: Task<Void, Never>?
     private var lastStatus = Date.distantPast
 
-    init() { refreshDisk() }
+    init() { refreshDisk(); checkTrash() }
+
+    /// Looks up which removed things are still in the Trash.
+    func checkTrash() {
+        let records = history
+        Task {
+            let there = await Task.detached(priority: .userInitiated) { Set(records.filter { !$0.trashed.isEmpty && FileManager.default.fileExists(atPath: $0.trashed) }.map(\.id)) }.value
+            let still = there.intersection(history.map(\.id)).union(history.filter { one in !records.contains { $0.id == one.id } }.map(\.id))
+            if still != inTrash { inTrash = still; recount() }
+        }
+    }
 
     func refreshDisk() {
         hasFullAccess = ScanAccess.detectFullDiskAccess()
@@ -189,32 +215,44 @@ struct Notice: Identifiable {
         recount()
     }
 
-    /// Works out the groups again. Only called when something they depend on changes.
+    /// Works out the groups again, to one side. Only called when something they depend on changes.
     private func recount() {
-        defer { worldIsOld = false }
+        counting += 1
+        let turn = counting, clears = worldIsOld, total = diskTotal, free = diskFree
         guard let clean, let bloat, let hidden else {
-            shares = DiskShares.beforeScan(total: diskTotal, free: diskFree)
-            world.rebuild(DiskShares.Detail(shares: shares), clears: worldIsOld); return
+            worldIsOld = false
+            shares = DiskShares.beforeScan(total: total, free: free)
+            world.rebuild(DiskShares.Detail(shares: shares), clears: clears); return
         }
         // Another disk has its own Trash, which takes no space on this one.
-        let trashed = history.filter { !$0.trashed.isEmpty && !$0.trashed.hasPrefix("/Volumes/") && FileManager.default.fileExists(atPath: $0.trashed) }
-            .map { DiskShares.Trashed(original: $0.original, size: $0.size, wasScanned: $0.date < scannedAt) }
-        let detail = DiskShares.detailed(total: diskTotal, free: diskFree, clean: clean.flatMap(\.parts),
-                                   apps: bloat.apps.flatMap { [RemovalItem(path: $0.path, size: $0.appSize)] + $0.support }, hidden: hidden, trashed: trashed)
-        shares = detail.shares
-        world.rebuild(detail, clears: worldIsOld)
+        let trashed = history.filter { inTrash.contains($0.id) && !$0.trashed.hasPrefix("/Volumes/") }.map { DiskShares.Trashed(original: $0.original, size: $0.size, wasScanned: $0.date < scannedAt) }
+        Task {
+            let detail = await Task.detached(priority: .userInitiated) {
+                DiskShares.detailed(total: total, free: free, clean: clean.flatMap(\.parts), apps: bloat.apps.flatMap { [RemovalItem(path: $0.path, size: $0.appSize)] + $0.support }, hidden: hidden, trashed: trashed)
+            }.value
+            // Something newer is on its way.
+            guard turn == counting else { return }
+            shares = detail.shares
+            let clears = worldIsOld; worldIsOld = false
+            world.rebuild(detail, clears: clears)
+        }
     }
+    private var counting = 0
     /// Files have moved since the folders in the world were measured.
-    private var worldIsOld = false
+    var worldIsOld = false
 
+    /// Looks again without disturbing what is on screen.
+    func scanQuietly() { guard !isScanning else { return }; isQuiet = true; begin() }
     func scan() {
-        guard !isScanning else { return }
+        guard !isScanning else { isQuiet = false; return }
+        landing = nil; deck = nil; isQuiet = false; keepsChoices = false
+        begin()
+    }
+    private func begin() {
         refreshDisk()
-        landing = nil; deck = nil
         isScanning = true
         let started = Date()
         status = "Starting…"
-        measured = [:]
         let access = ScanAccess(fullDiskAccess: hasFullAccess)
         task = Task {
             async let bloatResult = BloatScanner.scan(access: access) { path in
@@ -226,15 +264,9 @@ struct Notice: Identifiable {
             async let cleanResult = CleanScanner.scan(access: access)
             let (b, h, c) = await (bloatResult, hiddenResult, cleanResult)
             // A cancelled scan is incomplete, so keep the previous results.
-            if !Task.isCancelled {
-                bloat = b; hidden = h; clean = c
-                chosen = Set(c.filter { $0.category.selectedByDefault && canClean($0) }.map(\.id))
-                scannedAt = started; worldIsOld = true
-                // Something removed while the scan was running may still be in what it found.
-                let gone = history.filter { $0.date >= started && $0.languageFolders == nil && !FileManager.default.fileExists(atPath: $0.original) }.map(\.original)
-                withAnimation { if gone.isEmpty { refreshDisk() } else { forget(gone) } }
-            }
-            isScanning = false
+            let isWhole = !Task.isCancelled
+            isScanning = false; isQuiet = false
+            if isWhole { measured = [:]; deliver(Results(bloat: b, hidden: h, clean: c, started: started, isLimited: !access.hasFullDiskAccess)) } else { waiting = nil }
         }
     }
 
@@ -300,7 +332,7 @@ struct Notice: Identifiable {
         guard !isPreparingSweep, !isRemoving else { return }
         isPreparingSweep = true
         Task {
-            if !isScanning { scan() }
+            if isQuiet { isQuiet = false } else if !isScanning { scan() }
             await task?.value
             // Stopping the scan stops the sweep. What an earlier scan found isn't offered instead.
             if task?.isCancelled == true { isPreparingSweep = false; return }
@@ -365,6 +397,7 @@ struct Notice: Identifiable {
             }.value
             if !outcome.removed.isEmpty { world.finish() }
             history.insert(contentsOf: languageRecords + outcome.removed, at: 0)
+            inTrash.formUnion(outcome.removed.map(\.id))
             forget(outcome.removed.map(\.original))
             languages?.removeAll { app in languageRecords.contains { $0.original == app.path } }
             languageChosen.subtract(languageRecords.map(\.original))
@@ -396,7 +429,7 @@ struct Notice: Identifiable {
     }
 
     /// Takes removed items out of the results without a full rescan.
-    private func forget(_ paths: [String]) {
+    func forget(_ paths: [String]) {
         let gone = Set(paths)
         bloat?.apps.removeAll { gone.contains($0.path) }
         if let apps = bloat?.apps { for i in apps.indices { bloat?.apps[i].support.removeAll { gone.contains($0.path) } } }
@@ -442,7 +475,7 @@ struct Notice: Identifiable {
 
     private func finishPutBack(_ done: [TrashRecord], _ failed: [String]) {
         let ids = Set(done.map(\.id))
-        history.removeAll { ids.contains($0.id) }
+        history.removeAll { ids.contains($0.id) }; inTrash.subtract(ids)
         selected = []
         measured = [:]
         // Start the measurement over. Carrying on would leave a partial list that looks complete.
@@ -514,12 +547,21 @@ struct Notice: Identifiable {
             let result = await job.run()
             runningTask = nil
             notice = Notice(title: result.ok ? "Done" : "That didn't work", message: result.message)
-            if job == .emptyTrash { refreshDisk() }
+            if job == .emptyTrash { refreshDisk(); checkTrash() }
         }
     }
 
     /// The one way a list starts a removal. Locked rows are left out here, whatever was selected.
     func askToRemove(_ picks: [Pick]) {
+        // Judged again first, if all Sift has to go on is what it saved.
+        guard isFresh || clean == nil else {
+            let renew = renewer(for: picks)
+            whenFresh { [weak self] in
+                let now = renew()
+                if now.isEmpty { self?.notice = Notice(title: "Nothing to remove", message: "Sift looked again, and that has changed or is already gone.") } else { self?.askToRemove(now) }
+            }
+            return
+        }
         let free = picks.filter { $0.lock() == nil }
         guard let first = free.first, !isRemoving else { return }
         let title = free.count == 1 ? "Remove \(first.removalName)?" : "Remove \(free.count) items?"

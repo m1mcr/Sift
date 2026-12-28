@@ -2,29 +2,46 @@ import SiftCore
 import SiftField
 import SwiftUI
 
-/// The grains behind everything. The same ones fly from home to a page and back.
-struct WorldLayer: View {
+/// The grains behind everything. The same ones spell the answer, make the map and lie beside a list.
+struct StageLayer: View {
     @ObservedObject var model: Model
     @ObservedObject var world: World
+    @ObservedObject var hover: Hover
     @ObservedObject var monitor: MonitorModel
     let area: CGRect?
     var body: some View {
         ZStack(alignment: .top) {
-        WorldSurface(world: world, isReady: world.isReady, scene: area.map { world.scene(in: $0.size) } ?? Picture(), area: area ?? .zero)
-            .opacity(area == nil ? 0 : 1).allowsHitTesting(area != nil && !model.isFinding).accessibilityHidden(true)
+            StageSurface(world: world, recipe: area.map { world.recipe(in: $0.size) } ?? Recipe(), area: area ?? .zero)
+                .opacity(area == nil ? 0 : 1).allowsHitTesting(area != nil && !model.isFinding).accessibilityHidden(true)
             // Deep inside, neighbours pass behind the top bar without showing through it.
             if model.isHome, world.mesh == nil, world.focus != World.disk { Theme.deep.frame(height: RootView.bar).allowsHitTesting(false) }
         }
     }
 }
 
-/// Home, when the world is on: the whole disk, and a way into everything on it.
+/// Home, when the grains are on: first the answer, and one step in, the whole disk and a way into everything on it.
 struct WorldHome: View {
     @ObservedObject var model: Model
     @ObservedObject var world: World
     @FocusState private var isFocused: Bool
 
     var body: some View {
+        Group { if world.mesh == nil, world.stop == .answer { AnswerView(model: model, world: world) } else { map } }
+            .environment(\.colorScheme, .dark)
+            .focusable().focused($isFocused).focusEffectDisabled()
+            .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in guard world.mesh == nil else { return .ignored }; world.step(press.key == .rightArrow ? 1 : -1); return .handled }
+            .onKeyPress(.upArrow) { guard world.mesh == nil, world.stop == .disk else { return .ignored }; if world.focus == World.disk { world.home() } else { world.up() }; return .handled }
+            .onKeyPress(keys: [.return, .downArrow]) { _ in
+                guard world.mesh == nil else { return .ignored }
+                if let place = world.pointed { world.clicked(place, adds: false, twice: true) } else if world.stop == .answer { world.openDisk() } else { return .ignored }
+                return .handled
+            }
+            .onKeyPress(.space) { guard world.mesh == nil, world.stop == .disk, let place = world.pointed else { return .ignored }; world.clicked(place, adds: true, twice: false); return .handled }
+            .task { isFocused = true }
+            .accessibilityElement(children: .contain).accessibilityLabel("Your disk")
+    }
+
+    private var map: some View {
         GeometryReader { space in
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -40,38 +57,19 @@ struct WorldHome: View {
                     }
                     if world.mesh != nil { MeshPanel(world: world).frame(width: 268) }
                 }
-                WorldCard(model: model, world: world)
+                WorldCard(model: model, world: world, hover: world.hover)
             }
         }
-        .environment(\.colorScheme, .dark)
-        .focusable().focused($isFocused).focusEffectDisabled()
-        .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in guard world.mesh == nil else { return .ignored }; world.step(press.key == .rightArrow ? 1 : -1); return .handled }
-        .onKeyPress(.upArrow) { guard world.mesh == nil, world.focus != World.disk else { return .ignored }; world.up(); return .handled }
-        .onKeyPress(keys: [.return, .downArrow]) { _ in guard world.mesh == nil, let place = world.pointed else { return .ignored }; world.clicked(place, adds: false, twice: true); return .handled }
-        .onKeyPress(.space) { guard world.mesh == nil, let place = world.pointed else { return .ignored }; world.clicked(place, adds: true, twice: false); return .handled }
-        .task { isFocused = true }
-        .accessibilityElement(children: .contain).accessibilityLabel("Your disk")
     }
 
     @ViewBuilder private func title(_ size: CGSize) -> some View {
-        Text(HomeText.headline(model)).font(Theme.display(min(size.height * 0.125, 76))).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.4).accessibilityAddTraits(.isHeader)
-        HStack(spacing: 10) {
-            if model.isScanning { Button("Stop") { model.cancel() }.buttonStyle(.quiet).help("Stop and keep the previous results") }
-            else if model.found == nil { Button("Scan this Mac") { model.scan() }.buttonStyle(.main).lit(model.spot == "scan") }
-            else {
-                Button("Choose What Goes") { world.openMesh() }.buttonStyle(.main).lit(model.spot == "mesh").help("Choose what may fall through, by size, age, label and kind. Nothing moves until you review it.")
-                Button("Clean Up List") { model.open(.cleanup) }.buttonStyle(.quiet)
-                Button("Scan Again") { model.scan() }.buttonStyle(.quiet).lit(model.spot == "scan")
-            }
-            ViewThatFits(in: .horizontal) {
-                Text(model.isScanning ? "Nothing changes while Sift looks" : "\(bytes(model.diskFree)) free. One grain is about \(bytes(world.grain))").lineLimit(1).fixedSize()
-                Text(model.isScanning ? "Nothing changes\nwhile Sift looks" : "\(bytes(model.diskFree)) free\nOne grain: \(bytes(world.grain))").font(.callout).lineLimit(2).fixedSize()
-            }
-            .monospacedDigit().foregroundStyle(Theme.soft).padding(.leading, 6)
+        HStack(alignment: .firstTextBaseline, spacing: 14) {
+            Text("Your disk").font(Theme.display(min(size.height * 0.085, 50))).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.4).accessibilityAddTraits(.isHeader)
+            Text("\(bytes(model.diskFree)) free. One grain is about \(bytes(world.grain))").monospacedDigit().foregroundStyle(Theme.soft).lineLimit(1).minimumScaleFactor(0.8)
             Spacer(minLength: 12)
-            SweepPair(model: model)
+            if model.found != nil { Button("Choose What Goes") { world.openMesh() }.buttonStyle(.quiet) }
+            Button("Zoom Out") { world.home() }.buttonStyle(.quiet).help("Back to the answer (↑ or Esc)")
         }
-        .controlSize(.large).padding(.top, 4)
     }
 
     @ViewBuilder private func place(_ size: CGSize) -> some View {
@@ -106,11 +104,123 @@ struct WorldHome: View {
     }
 }
 
+/// One statement: what could go, what grew, and what to do next.
+private struct AnswerView: View {
+    @ObservedObject var model: Model
+    @ObservedObject var world: World
+
+    var body: some View {
+        GeometryReader { space in
+            let slot = CGRect(x: 32, y: 34, width: max(space.size.width - 64, 1), height: max(space.size.height - 96, 1))
+            let y = { (at: Double) -> CGFloat in slot.minY + slot.height * CGFloat(at + 1) / 2 }
+            ZStack(alignment: .topLeading) {
+                Color.clear.grainSlot(.world).frame(width: slot.width, height: slot.height).offset(x: slot.minX, y: slot.minY)
+                Text(HomeText.when(model)).monospacedDigit().foregroundStyle(Theme.soft).lineLimit(1).offset(x: slot.minX, y: 6)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(HomeText.statement(model)).font(Theme.display(min(max(space.size.height * 0.075, 26), 54))).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.4)
+                        .accessibilityLabel(HomeText.headline(model)).accessibilityAddTraits(.isHeader)
+                    grew(isSmall: space.size.height < 520)
+                    actions
+                }
+                .frame(width: slot.width, height: y(World.band.top) - y(World.figure.top + World.figure.height) - 12, alignment: .leading).offset(x: slot.minX, y: y(World.figure.top + World.figure.height) + 4)
+                StripNames(model: model, world: world, hover: world.hover, width: slot.width).offset(x: slot.minX, y: y(World.band.top))
+                    .frame(height: y(World.band.top + World.band.height) - y(World.band.top) + 50, alignment: .topLeading)
+            }
+        }
+    }
+
+    /// Only ever from a real scan on an earlier day.
+    @ViewBuilder private func grew(isSmall: Bool) -> some View {
+        if let change = model.change, let first = change.grew.first {
+            HStack(spacing: 6) {
+                Text("Since \(change.since.formatted(.dateTime.day().month(.wide))):").foregroundStyle(Theme.soft).fixedSize()
+                ForEach(change.grew.prefix(isSmall ? 2 : 3)) { one in
+                    Button { open(one) } label: {
+                        Text("\(one.name) ").foregroundStyle(.white) + Text(one.isNew ? "new, \(bytes(one.by))" : "+\(bytes(one.by))").foregroundStyle(Theme.soft)
+                    }
+                    .buttonStyle(.quiet).lineLimit(1).accessibilityLabel(one.isNew ? "\(one.name) is new, \(bytes(one.by))" : "\(one.name) grew by \(bytes(one.by))")
+                }
+                if change.grew.count > 3 { Text("and \(change.grew.count - 3) more").foregroundStyle(Theme.soft).fixedSize() }
+            }
+            .monospacedDigit().accessibilityElement(children: .contain).accessibilityLabel("What grew, starting with \(first.name)")
+        } else if let change = model.change {
+            Text("Nothing grew by much since \(change.since.formatted(.dateTime.day().month(.wide))).").foregroundStyle(Theme.soft)
+        }
+    }
+    private func open(_ change: Change) {
+        if change.id.hasPrefix("clean:") { let kind = String(change.id.dropFirst(6)); if let group = CleanCategory(rawValue: kind)?.group { model.openGroups.insert(group.rawValue) }; model.open(.cleanup, spot: kind) }
+        else { let id = String(change.id.dropFirst(4)), app = model.bloat?.apps.first { ($0.bundleID ?? $0.path) == id }; model.open(.apps, spot: app?.path); if let app { model.selected = [app.path] } }
+    }
+
+    private var actions: some View {
+        HStack(spacing: 10) {
+            if model.isScanning, !model.isQuiet { Button("Stop") { model.cancel() }.buttonStyle(.quiet).help("Stop and keep the previous results") }
+            else if model.found == nil { Button("Scan this Mac") { model.scan() }.buttonStyle(.main).lit(model.spot == "scan").disabled(model.isRestoring) }
+            else {
+                Button("Go Through It") { model.open(.cleanup); model.startDeck() }.buttonStyle(.main).disabled((model.clean ?? []).isEmpty).help("One thing at a time: keep it or let it go (⌘D). Nothing moves until you review it.")
+                Button("Choose What Goes") { world.openMesh() }.buttonStyle(.quiet).lit(model.spot == "mesh").help("Set a sieve by size, age, label and kind (⌘E). Nothing moves until you review it.")
+                Button("See Your Disk") { world.openDisk() }.buttonStyle(.quiet).help("Everything on it, as grains (↓)")
+                Button { model.scan() } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.quiet).lit(model.spot == "scan").disabled(model.isQuiet).help("Scan again (⌘R)").accessibilityLabel("Scan again")
+            }
+            Spacer(minLength: 12)
+            SweepPair(model: model)
+        }
+        .controlSize(.large)
+    }
+}
+
+/// Real names on the strip of grains, each one a way in.
+private struct StripNames: View {
+    @ObservedObject var model: Model
+    @ObservedObject var world: World
+    @ObservedObject var hover: Hover
+    let width: CGFloat
+    var body: some View {
+        GeometryReader { space in
+            let subject = HomeText.subject(model).rawValue, rest = world.root.children.filter { $0.id != subject }, parts = WorldLayout.strip(rest.map(\.size))
+            ZStack(alignment: .topLeading) {
+                ForEach(Array(zip(rest, parts)), id: \.0.id) { place, part in
+                    let w = width * part.width, isOn = hover.place?.id == place.id
+                    Button { world.clicked(place, adds: false, twice: true) } label: {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Spacer(minLength: 0)
+                            if w > 62 {
+                                Text(place.name).font(.callout.weight(isOn ? .semibold : .regular)).foregroundStyle(isOn ? .white : Theme.soft)
+                                Text(bytes(place.size)).font(.callout).foregroundStyle(.white).monospacedDigit()
+                            }
+                        }
+                        .lineLimit(1).minimumScaleFactor(0.8).frame(width: max(w, 10), height: space.size.height, alignment: .bottomLeading).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).offset(x: width * part.x).onHover { if $0 { world.point(at: place) } else if hover.place?.id == place.id { world.point(at: nil) } }
+                    .help("\(place.name), \(bytes(place.size)). \(ShareKind(rawValue: place.id)?.meaning ?? "")")
+                    .accessibilityLabel("\(place.name), \(bytes(place.size)). \(ShareKind(rawValue: place.id)?.meaning ?? "")").accessibilityHint("Shows it on the disk")
+                }
+            }
+        }
+        .frame(width: width)
+    }
+}
+
 @MainActor enum HomeText {
+    /// What the big figure is about: what can go, or before that is known, what is used.
+    static func subject(_ model: Model) -> ShareKind { (model.found ?? 0) > 0 ? .clean : model.found == nil ? .unsorted : .other }
+    static func figure(_ model: Model) -> String { let found = model.found ?? 0; return bytes(found > 0 ? found : max(model.diskTotal - model.diskFree, 0)) }
+    static func statement(_ model: Model) -> String {
+        if model.isScanning, !model.isQuiet { return "Sifting…" }
+        guard let found = model.found else { return "used. See what can go" }
+        return found == 0 ? "used, and nothing to clear" : "could go"
+    }
     static func headline(_ model: Model) -> String {
-        if model.isScanning { return "Sifting…" }
+        if model.isScanning, !model.isQuiet { return "Sifting…" }
         guard let found = model.found else { return "See what can go" }
         return found == 0 ? "Nothing to clear" : "\(bytes(found)) could go"
+    }
+    static func when(_ model: Model) -> String {
+        if model.isRestoring { return "Opening your last results…" }
+        if model.isScanning, !model.isQuiet { return "Nothing changes while Sift looks" }
+        let now = model.waiting != nil ? "Checking the real files before the review…" : model.isQuiet ? "Looking again…" : ""
+        if let age = model.age { return age + (now.isEmpty ? "" : ". " + now) }
+        return now.isEmpty ? "\(bytes(model.diskFree)) free of \(bytes(model.diskTotal))" : now
     }
 }
 
@@ -285,6 +395,7 @@ struct GrainSlider: View {
 private struct WorldCard: View {
     @ObservedObject var model: Model
     @ObservedObject var world: World
+    @ObservedObject var hover: Hover
     var body: some View {
         HStack(spacing: 12) { content }
             .frame(height: 54).padding(.horizontal, 32).foregroundStyle(.white)
@@ -320,6 +431,7 @@ private struct WorldCard: View {
             case .locked(let why): Label("Always stays. \(why).", systemImage: "lock.fill").lineLimit(1)
             }
             Spacer(minLength: 0)
+            AskButton { model.askAboutChoice() }.buttonStyle(.quiet)
             if case .locked = answer {} else { Button(answer == .passes ? "Keep This" : "Let This Go") { if answer == .passes { world.mesh?.keep(item) } else { world.mesh?.add(item) } }.buttonStyle(.quiet) }
         } else { Text("Point at anything to see what it is and why it stays or goes.").foregroundStyle(Theme.soft); Spacer(minLength: 0) }
     }
@@ -338,6 +450,7 @@ private struct WorldCard: View {
         Spacer(minLength: 8)
         Group {
             if let place = world.picked.first, world.picked.count == 1, place.opens { Button("Look Inside") { world.picked = []; world.go(to: place) } }
+            if !picks.isEmpty { AskButton { model.askAbout(picks) } }
             Button("Show in Finder") { Model.reveal(world.picked.compactMap(\.path)) }
             Button("Put Down") { world.picked = [] }.help("Esc")
         }

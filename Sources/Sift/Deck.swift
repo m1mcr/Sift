@@ -57,6 +57,8 @@ extension Model {
 
     /// Every way of choosing ends here, at the same review.
     func reviewChoices() {
+        let page = page
+        if page != .duplicates, !isFresh, clean != nil { deck = nil; whenFresh { [weak self] in if self?.page == page { self?.reviewChoices() } }; return }
         switch page {
         case .cleanup:
             let picked = (clean ?? []).filter { chosen.contains($0.id) }
@@ -82,7 +84,11 @@ struct DeckView: View {
         GeometryReader { space in
             let isSmall = space.size.height < 400
             VStack(alignment: .leading, spacing: 0) {
-                if let card = deck.current { face(card, isSmall) } else { end }
+                HStack(spacing: 24) {
+                    VStack(alignment: .leading, spacing: 0) { if let card = deck.current { face(card, isSmall) } else { end } }.frame(maxWidth: .infinity, alignment: .topLeading)
+                    // Throw it right to let it go, left to keep it.
+                    if model.world.isOn { Color.clear.grainSlot(.world).frame(width: min(space.size.width * 0.36, 380)).padding(.bottom, 8) }
+                }
                 Spacer(minLength: 10)
                 HStack(spacing: 16) {
                     progress
@@ -123,6 +129,7 @@ struct DeckView: View {
             Button { model.decide { $0.letGo() } } label: { choice("Let go", "→", leads: false) }.buttonStyle(ChoiceStyle(goes: true)).disabled(stay != nil)
             if let stay { Label(stay, systemImage: "lock.fill") } else if isGoing { Text("Already selected to go").foregroundStyle(Theme.soft) }
             Spacer(minLength: 0)
+            AskButton { model.askAbout(card) }.buttonStyle(.quiet)
             Button { Model.reveal(card.place) } label: { Image(systemName: "folder") }.buttonStyle(.quiet).help("Show in Finder").accessibilityLabel("Show in Finder")
             Button("Undo") { model.decide { $0.undo() } }.buttonStyle(.quiet).disabled(!deck.canUndo).keyboardShortcut("z")
         }

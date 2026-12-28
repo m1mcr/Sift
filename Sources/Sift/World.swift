@@ -7,26 +7,30 @@ import SwiftUI
 /// Where you are in the world, what is in your hand, and how the mesh is set. It never removes anything: that is the model's job, after the review.
 @MainActor final class World: ObservableObject {
     unowned let model: Model
-    weak var view: WorldView?
+    weak var view: StageView?
     /// The disk is only drawn where the Mac can do it, and only if you want it.
     static private(set) var canDraw = MTLCreateSystemDefaultDevice() != nil
-    @Published private(set) var isReady = false
+    /// At home, the answer comes first. The disk opens from it.
+    enum Stop: Equatable { case answer, disk }
+    @Published private(set) var stop = Stop.answer
     @Published var isPlain = UserDefaults.standard.object(forKey: "plainView") as? Bool ?? NSWorkspace.shared.isVoiceOverEnabled {
         didSet { UserDefaults.standard.set(isPlain, forKey: "plainView") }
     }
     var isOn: Bool { Self.canDraw && !isPlain }
+    /// Everything the pointer changes lives apart, so moving it redraws one line of text and nothing else.
+    let hover = Hover()
 
     /// The name of the place that fills the view, at home.
     @Published private(set) var focus = World.disk
-    @Published private(set) var pointed: Place?
-    @Published var picked: [Place] = []
+    var pointed: Place? { get { hover.place } set { hover.place = newValue } }
+    @Published var picked: [Place] = [] { didSet { hover.lights += 1 } }
     @Published private(set) var measuring: String?
     @Published private(set) var root = Place(id: World.disk, name: "Your disk", size: 0, tone: .dim)
     /// While someone zooms by hand, the view leads and the rest follows.
     private(set) var isSteering = false
 
-    @Published var mesh: Mesh? { didSet { if (oldValue == nil) != (mesh == nil) { model.objectWillChange.send() } } }
-    @Published private(set) var items: [Mesh.Item] = []
+    @Published var mesh: Mesh? { didSet { weighMesh(); if (oldValue == nil) != (mesh == nil) { model.objectWillChange.send(); if mesh == nil { model.deliverHeld() } } } }
+    @Published private(set) var items: [Mesh.Item] = [] { didSet { weighMesh() } }
     @Published private(set) var isReadingDates = false
     private var hasDates = false
 
@@ -35,13 +39,20 @@ import SwiftUI
     private var inside: [String: [Place]] = [:]
     private var measure: Task<Void, Never>?, ready: Task<Void, Never>?
     /// Grains in the place you're in. Fewer in Low Power Mode.
-    static var grains: Int { ProcessInfo.processInfo.isLowPowerModeEnabled ? 8_000 : 12_000 }
+    static var grains: Int { Power.isLight ? 8_000 : 12_000 }
 
     init(_ model: Model) {
         self.model = model
         guard Self.canDraw else { return }
-        WorldView.prepare { [weak self] works in Self.canDraw = works; self?.isReady = works; if !works { self?.model.objectWillChange.send() } }
+        // Compiled to one side, so the window doesn't wait for it.
+        Task { [weak self] in
+            let works = await Task.detached(priority: .userInitiated) { Stage.kit != nil }.value
+            if works { self?.isReady = true } else { Self.canDraw = false }
+            self?.model.objectWillChange.send()
+        }
     }
+
+    private(set) var isReady = false
 
     /// The graphics chip stopped answering, so everything carries on as lists.
     func giveUp() { Self.canDraw = false; isReady = false; model.objectWillChange.send() }
@@ -78,7 +89,7 @@ import SwiftUI
                 return Place(id: path, name: node.name, size: detail.hidden[path] ?? 0, tone: tone, path: path, opens: node.isDirectory)
             }, in: id, total: share.size, tone: tone, rest: nil)
         case .trash:
-            children = Place.gather(model.history.filter { !$0.trashed.isEmpty && FileManager.default.fileExists(atPath: $0.trashed) }.map { Place(id: "trash:" + $0.id.uuidString, name: ($0.original as NSString).lastPathComponent, size: $0.size, tone: tone, path: $0.trashed, origin: $0.original) }, in: id, total: share.size, tone: tone)
+            children = Place.gather(model.history.filter { model.inTrash.contains($0.id) }.map { Place(id: "trash:" + $0.id.uuidString, name: ($0.original as NSString).lastPathComponent, size: $0.size, tone: tone, path: $0.trashed, origin: $0.original) }, in: id, total: share.size, tone: tone)
         case .other, .unsorted, .free: break
         }
         return Place(id: id, name: id, size: share.size, tone: tone, children: children, opens: share.kind == .other || !children.isEmpty)
@@ -114,26 +125,29 @@ import SwiftUI
 
     func go(to place: Place) {
         isSteering = false
+        if stop != .disk { stop = .disk }
         guard root.trail(to: place.id) != nil else { return }
-        if focus != place.id { focus = place.id; pointed = nil } else { view?.fly(to: index(of: place.id)) }
+        if focus != place.id { focus = place.id; pointed = nil } else { view?.recentre() }
         lookInside(place)
     }
     func up() { let trail = trail; if trail.count > 1 { go(to: trail[trail.count - 2]) } else { go(to: root) } }
-    func home() { mesh = nil; picked = []; go(to: root) }
+    func home() { mesh = nil; picked = []; isSteering = false; focus = Self.disk; pointed = nil; stop = .answer }
+    func openDisk() { go(to: root) }
     /// One step back, or false when there is nothing left to undo here.
     func back() -> Bool {
         if mesh != nil { mesh = nil; return true }
         if !picked.isEmpty { picked = []; return true }
         if focus != Self.disk { up(); return true }
+        if stop == .disk { home(); return true }
         return false
     }
     func zoom(_ factor: Double) { view?.step(factor) }
-    private func index(of id: String) -> Int { scene.spots.firstIndex { $0.place.id == id } ?? 0 }
 
     /// The view tells the world where a hand has zoomed to.
-    func steered(to place: Place) {
+    func steered(to id: String) {
+        guard stop == .disk, model.isHome || model.index != nil, let place = root.trail(to: id)?.last else { return }
         isSteering = true
-        if focus != place.id { focus = place.id }
+        if focus != id { focus = id }
         lookInside(place)
     }
 
@@ -143,6 +157,8 @@ import SwiftUI
     func clicked(_ place: Place?, adds: Bool, twice: Bool) {
         if model.isHome {
             guard mesh == nil else { point(at: place); return }
+            // A part of the strip opens the disk there, and the headline opens what it is about.
+            if stop == .answer { if let place { go(to: root.trail(to: place.id)?.last ?? root) }; return }
             guard let place else { if !picked.isEmpty { picked = [] } else if focus != Self.disk { up() }; return }
             if adds { if let at = picked.firstIndex(where: { $0.id == place.id }) { picked.remove(at: at) } else if pick(place) != nil { picked.append(place) }; return }
             // A folder or group opens. A single thing is picked up, and a second click looks inside it.
@@ -157,8 +173,8 @@ import SwiftUI
     }
     /// The arrow keys walk what is around you, from left to right.
     func step(_ by: Int) {
-        let around = here.children, spots = scene.spots
-        let order = around.sorted { a, b in (spots.first { $0.place.id == a.id }?.x ?? 0) < (spots.first { $0.place.id == b.id }?.x ?? 0) }
+        let around = stop == .answer ? root.children : here.children, spots = view?.stage?.sight.spots ?? []
+        let at = Dictionary(spots.map { ($0.place.id, $0.x) }, uniquingKeysWith: { a, _ in a }), order = around.sorted { (at[$0.id] ?? 0) < (at[$1.id] ?? 0) }
         guard !order.isEmpty else { return }
         let now = order.firstIndex { $0.id == pointed?.id }
         point(at: order[min(max((now ?? (by > 0 ? -1 : order.count)) + by, 0), order.count - 1)])
@@ -170,9 +186,7 @@ import SwiftUI
     func pick(_ place: Place) -> Pick? {
         if place.id.hasPrefix("clean:") {
             guard let item = model.clean?.first(where: { "clean:" + $0.id == place.id }), let first = item.parts.first else { return nil }
-            let lock = model.lock(on: item)
-            return Pick(id: first.path, name: item.title, size: item.size, items: item.parts, advice: item.category.advice, lock: { lock }, notes: { [item.category.note] },
-                        removalName: item.title, removalNote: item.category.note, groupNote: "Check the label beside each one before you continue.")
+            return model.pick(item, first)
         }
         if place.id.hasPrefix("app:") { return model.bloat?.apps.first { "app:" + $0.path == place.id }.map(model.pick) }
         guard let path = place.path, place.id.hasPrefix("/") else { return nil }
@@ -188,7 +202,7 @@ import SwiftUI
         gatherItems()
     }
 
-    private func gatherItems() {
+    private func gatherItems(_ done: (() -> Void)? = nil) {
         var all: [Mesh.Item] = (model.clean ?? []).map { item in Mesh.Item(id: "clean:" + item.id, name: item.title, kind: .junk, detail: item.category.rawValue, advice: item.category.advice, parts: item.parts, lock: model.lock(on: item)) }
         all += (model.bloat?.leftovers ?? []).map { left in Mesh.Item(id: "left:" + left.id, name: left.bundleID, kind: .leftovers, detail: "Leftovers", advice: Pick.leftover(left).advice ?? .appData, parts: left.items) }
         all += (model.bloat?.apps ?? []).map { app in Mesh.Item(id: "app:" + app.path, name: app.name, kind: .apps, detail: app.verdict.title, advice: .app, parts: [RemovalItem(path: app.path, size: app.appSize)] + app.support, touched: app.lastUsed, lock: app.isRunning ? "Quit \(app.name) first" : model.pick(app).lock()) }
@@ -200,6 +214,7 @@ import SwiftUI
             items = checked
             if mesh == nil { mesh = Mesh() }
             if (mesh?.idleDays ?? 0) > 0 { readDates() }
+            done?()
         }
     }
 
@@ -245,11 +260,20 @@ import SwiftUI
     }
 
     /// Something was really removed, so the disk comes back into view and shows where it went.
-    func finish() { mesh = nil; picked = []; pointed = nil }
+    func finish() { mesh = nil; picked = []; pointed = nil; stop = .disk; focus = Self.disk; isSteering = false }
 
-    var passing: [Mesh.Item] { mesh?.passing(items) ?? [] }
+    /// Worked out once for each change, not each time something asks.
+    private(set) var passing: [Mesh.Item] = []
     /// Exactly what the review will list.
-    var passingFiles: [RemovalItem] { mesh?.files(from: items) ?? [] }
+    private(set) var passingFiles: [RemovalItem] = []
+    private var meshTurn = 0
+    private func weighMesh() { let now = Date(); passing = mesh?.passing(items, now: now) ?? []; passingFiles = mesh?.files(from: items, now: now) ?? []; meshTurn += 1 }
+    /// In One at a Time, a throw to the right lets go and one to the left keeps, just like the arrow keys.
+    func thrown(_ place: Place, by distance: Double) {
+        guard let card = model.deck?.current, card.id == place.id, abs(distance) > 70 else { view?.settle(); return }
+        if distance < 0 { model.decide { $0.keep() } } else if model.deck?.reasonToStay(card) == nil { model.decide { $0.letGo() } } else { view?.settle(); return }
+        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+    }
     /// Dragged through the mesh, or back out of it.
     func dropped(_ place: Place, passes: Bool) {
         guard let item = items.first(where: { $0.id == place.id }) else { view?.settle(); return }
@@ -260,48 +284,103 @@ import SwiftUI
     func review() {
         let passing = passing, files = passingFiles
         guard !files.isEmpty, !model.isRemoving else { return }
+        guard model.isFresh else {
+            // The same settings and choices, put to what a new scan finds.
+            let settings = mesh
+            model.whenFresh { [weak self] in
+                guard let self, let settings else { return }
+                gatherItems { self.mesh = settings; self.review(); if self.passingFiles.isEmpty { self.model.notice = Notice(title: "Nothing to remove", message: "Sift looked again, and nothing passes your sieve any more.") } }
+            }
+            return
+        }
         let hasApps = passing.contains { $0.kind == .apps }
         model.ask("Let \(passing.count == 1 ? passing[0].name : "\(passing.count) things") go?", note: "This is what your mesh lets through. Close any app whose files are listed here first." + (hasApps ? " An app's data can include documents or settings you made in it. Untick anything you want to keep." : ""), items: files)
     }
 
     // MARK: Drawing
 
-    private var scene = Picture(), sceneKey = ""
-    private var scaleOfGrain: Int64 = 1 { didSet { if scaleOfGrain != oldValue { let new = scaleOfGrain; DispatchQueue.main.async { [weak self] in if self?.grain != new { self?.grain = new } } } } }
     /// What one grain stands for in the place you're in.
     @Published private(set) var grain: Int64 = 1
+    /// Says what a grain is worth once a shape is ready.
+    func weigh(_ scale: Int64, _ kind: Tableau.Kind) { if kind != .layers, kind != .figure, kind != .one, scale != grain { grain = scale } }
 
-    /// The scene for the screen that is showing. Made again only when something in it changed.
-    func scene(in size: CGSize) -> Picture {
-        let aspect = max((Double(size.width / max(size.height, 1)) * 10).rounded() / 10, 0.3)
-        var next: Picture
-        if model.isHome, let mesh {
-            let passing = passing, ids = Set(passing.map(\.id))
+    /// The shape for the screen that is showing. This only gathers what it needs. The work happens to one side.
+    func recipe(in size: CGSize) -> Recipe {
+        let aspect = max((Double(size.width / max(size.height, 1)) * 20).rounded() / 20, 0.3), count = Self.grains
+        if let deck = model.deck { return deckRecipe(deck, aspect, count) }
+        if model.isHome, let mesh { return sieveRecipe(mesh, aspect, count) }
+        if model.isHome, stop == .answer { return answerRecipe(aspect, count) }
+        guard model.isHome || model.index != nil else {
+            // Until a folder is measured, the last one stays on screen.
+            if model.page == .explorer, model.isMeasuring, model.entries.isEmpty, let lastRecipe { return lastRecipe }
+            let next = model.pageRecipe(aspect: aspect); lastRecipe = next
+            return next
+        }
+        var next = Recipe(kind: .disk)
+        let root = root, trail = trail, open = Set(trail.map(\.id)).union(trail.flatMap { $0.children.filter { ShareKind(rawValue: $0.id) != nil }.map(\.id) }), focus = model.index == nil ? focus : Self.disk
+        if drawn?.root != root { drawn = (root, root.hashValueForDrawing) }
+        next.key = "\(drawn?.hash ?? 0)/\(focus)/\(open.count)/\(aspect)/\(count)"
+        next.make = {
+            let spots = WorldLayout.tree(root, aspect: aspect, open: open), at = spots.firstIndex { $0.place.id == focus } ?? 0, laid = WorldLayout.grained(spots, focus: at, count: count)
+            return Tableau(kind: .disk, key: focus, spots: laid.spots, focus: at, scale: laid.scale)
+        }
+        if let index = model.index { next.lit = index.pages.indices.contains(model.cursor) ? Set([index.pages[model.cursor].share?.rawValue].compactMap { $0 }) : [] }
+        else if !picked.isEmpty { next.lit = Set(picked.map(\.id)) } else if let pointed { next.lit = [pointed.id] }
+        next.isSifting = model.isScanning && !model.isQuiet
+        return next
+    }
+    private var drawn: (root: Place, hash: Int)?, lastRecipe: Recipe?
+
+    /// Where the answer's parts sit in its space, from -1 at the top to 1 at the bottom. The words between them are real text.
+    nonisolated static let figure = (top: -1.0, height: 0.74), band = (top: 0.70, height: 0.22)
+
+    /// The headline, in type made of the very grains it is about.
+    private func answerRecipe(_ aspect: Double, _ count: Int) -> Recipe {
+        var next = Recipe(kind: .figure)
+        let words = HomeText.figure(model), groups = root.children, main = groups.first { $0.id == HomeText.subject(model).rawValue } ?? Place(id: ShareKind.unsorted.rawValue, name: "Used", size: max(model.diskTotal - model.diskFree, 0), tone: .pale), rest = groups.filter { $0.id != main.id }
+        next.key = "\(words)/\(rest.map { "\($0.id):\($0.size)" })/\(aspect)/\(count)"
+        next.lit = pointed.map { [$0.id] } ?? []
+        next.isSifting = model.isScanning && !model.isQuiet
+        next.make = { Tableau(kind: .figure, key: words, spots: WorldLayout.answer(main, rest: rest, aspect: aspect, figure: Self.figure, strip: Self.band, count: count), words: [0: .init(text: words, grains: count * 3 / 5)]) }
+        return next
+    }
+
+    private func sieveRecipe(_ mesh: Mesh, _ aspect: Double, _ count: Int) -> Recipe {
+        var next = Recipe(kind: .sieve)
+        let items = items, ids = Set(passing.map(\.id)), passing = passing, line = Self.meshLine
+        next.key = "\(meshTurn)/\(aspect)/\(count)"
+        if let pointed { next.lit = [pointed.id] }
+        next.make = {
             func place(_ item: Mesh.Item) -> Place { let isLocked = if case .locked = mesh.answer(item) { true } else { false }; return Place(id: item.id, name: item.name, size: item.size, tone: ids.contains(item.id) ? .go : isLocked ? .dim : .pale, path: item.parts.first?.path) }
             let up = Place.gather(items.filter { !ids.contains($0.id) }.map(place), in: "held", limit: 34, tone: .dim), down = Place.gather(passing.map(place), in: "passing", limit: 34, tone: .go)
-            next = Picture(kind: .mesh, line: Self.meshLine)
-            let laid = WorldLayout.evenly(WorldLayout.sieve(held: up, passing: down, aspect: aspect, line: Self.meshLine), count: Self.grains / 2)
-            next.spots = laid.spots; scaleOfGrain = laid.scale
-        } else if model.isHome || model.index != nil {
-            next = Picture(kind: .disk)
-            let key = "\(root.hashValueForDrawing)/\(focus)/\(aspect)/\(Self.grains)"
-            if key == sceneKey { next.spots = scene.spots; next.focus = scene.focus } else {
-                let spots = WorldLayout.tree(root, aspect: aspect, open: Set(trail.map(\.id)).union(trail.flatMap { $0.children.filter { ShareKind(rawValue: $0.id) != nil }.map(\.id) }))
-                next.focus = spots.firstIndex { $0.place.id == focus } ?? 0
-                let laid = WorldLayout.grained(spots, focus: next.focus, count: Self.grains)
-                next.spots = laid.spots; scaleOfGrain = laid.scale
-            }
-            sceneKey = key
-            if let index = model.index { next.lit = index.pages.indices.contains(model.cursor) ? Set([index.pages[model.cursor].share?.rawValue].compactMap { $0 }) : [] }
-            else if !picked.isEmpty { next.lit = Set(picked.map(\.id)) } else if let pointed { next.lit = [pointed.id] }
-            next.isSifting = model.isScanning
-        } else {
-            // Until a folder is measured, the last one stays on screen.
-            if model.page == .explorer, model.isMeasuring, !scene.spots.isEmpty { return scene }
-            next = model.pageScene(aspect: aspect); scaleOfGrain = next.kind == .layers ? 1 : max(next.spots.filter { $0.grains > 0 }.reduce(0) { $0 + $1.place.size } / Int64(max(next.spots.reduce(0) { $0 + $1.grains }, 1)), 1) }
-        if next.kind != .disk { sceneKey = "" }
-        scene = next
+            let laid = WorldLayout.evenly(WorldLayout.sieve(held: up, passing: down, aspect: aspect, line: line), count: count / 2)
+            return Tableau(kind: .sieve, spots: laid.spots, line: line, scale: laid.scale)
+        }
         return next
+    }
+
+    private func deckRecipe(_ deck: Deck, _ aspect: Double, _ count: Int) -> Recipe {
+        var next = Recipe(kind: .one)
+        next.key = "\(deck.cards.first?.id ?? "")/\(deck.cards.count)/\(deck.position)/\(deck.going.count)/\(aspect)"
+        next.make = {
+            func place(_ card: Deck.Card) -> Place { Place(id: card.id, name: card.title, size: card.size, tone: deck.going.contains(card.id) ? .go : .pale, path: card.place) }
+            let done = deck.cards.prefix(deck.position), kept = Place.gather(done.filter { !deck.going.contains($0.id) }.map(place), in: "kept", limit: 30, tone: .mid), going = Place.gather(done.filter { deck.going.contains($0.id) }.map(place), in: "going", limit: 30, tone: .go)
+            return Tableau(kind: .one, spots: WorldLayout.one(deck.current.map(place), next: deck.cards.dropFirst(deck.position + 1).prefix(12).map(place), kept: kept, going: going, aspect: aspect, count: count / 2))
+        }
+        return next
+    }
+
+    /// What the lists offer for something, from the picture.
+    func menu(for place: Place) -> NSMenu? {
+        guard let pick = pick(place) else { return nil }
+        let menu = NSMenu()
+        func add(_ title: String, _ act: @escaping @MainActor () -> Void) { let item = ActItem(title: title, act: act); menu.addItem(item) }
+        add("Is This Safe to Delete?…") { [model] in model.askAbout([pick]) }
+        menu.addItem(.separator())
+        if place.opens { add("Look Inside") { [weak self] in self?.go(to: place) } }
+        if let path = place.path { add("Show in Finder") { Model.reveal(path) }; add("Copy Path") { Model.copy(path) } }
+        if model.isHome, mesh == nil { menu.addItem(.separator()); if let lock = pick.lock() { let item = NSMenuItem(title: "Sift won't remove this. \(lock).", action: nil, keyEquivalent: ""); item.isEnabled = false; menu.addItem(item) } else { add("Remove…") { [model] in model.askToRemove([pick]) } } }
+        return menu
     }
     static let meshLine = 0.16
 }
@@ -343,8 +422,8 @@ extension Model {
         }
     }
 
-    func pageScene(aspect: Double) -> Picture {
-        var scene = Picture(kind: .list), top: [Place] = []
+    func pageRecipe(aspect: Double) -> Recipe {
+        var scene = Recipe(kind: .list), top: [Place] = []
         let count = World.grains / 2
         switch page {
         case .cleanup:
@@ -382,18 +461,20 @@ extension Model {
             scene.kind = .layers
             let days = historyDays.prefix(60).map { day, records in
                 Place(id: "day:" + day, name: day, size: records.reduce(0) { $0 + $1.size }, tone: .dim, children: records.sorted { $0.size > $1.size }.map { record in
-                    Place(id: record.id.uuidString, name: (record.original as NSString).lastPathComponent, size: record.size, tone: FileManager.default.fileExists(atPath: record.trashed) ? .gone : .hole)
+                    Place(id: record.id.uuidString, name: (record.original as NSString).lastPathComponent, size: record.size, tone: inTrash.contains(record.id) ? .gone : .hole)
                 })
             }
-            scene.spots = WorldLayout.evenly(WorldLayout.layers(Array(days), aspect: aspect), count: min(count, 1200 * max(days.count, 1))).spots
+            scene.key = "\(days.map(\.hashValueForDrawing))/\(aspect)"
+            scene.make = { Tableau(kind: .layers, spots: WorldLayout.evenly(WorldLayout.layers(Array(days), aspect: aspect), count: min(count, 1200 * max(days.count, 1))).spots) }
             scene.lit = selected
             return scene
         default: return scene
         }
         guard !top.isEmpty else { return scene }
         let root = Place(id: page == .explorer ? folder : "page:" + page.rawValue, name: page.rawValue, size: top.reduce(0) { $0 + $1.size }, tone: .dim, children: top)
-        scene.spots = WorldLayout.evenly(WorldLayout.tree(root, aspect: aspect), count: count).spots
-        if page == .apps || page == .brew { scene.lit = Set(selected.map { (page == .apps ? "app:" : "brew:") + $0 }) } else if page != .cleanup, page != .duplicates { scene.lit = selected.intersection(scene.spots.map(\.place.id)) }
+        scene.key = "\(page.rawValue)/\(root.hashValueForDrawing)/\(aspect)/\(count)"
+        scene.make = { let laid = WorldLayout.evenly(WorldLayout.tree(root, aspect: aspect), count: count); return Tableau(kind: .list, spots: laid.spots, scale: laid.scale) }
+        if page == .apps || page == .brew { scene.lit = Set(selected.map { (page == .apps ? "app:" : "brew:") + $0 }) } else if page != .cleanup, page != .duplicates { scene.lit = selected.intersection(top.flatMap { [$0.id] + $0.children.map(\.id) }) }
         if scene.lit.isEmpty, let pointed = world.pointed { scene.lit = [pointed.id] }
         return scene
     }
@@ -427,6 +508,13 @@ extension Model {
         }
     }
 
+    func pick(_ item: CleanItem, _ first: RemovalItem? = nil) -> Pick? {
+        guard let first = first ?? item.parts.first else { return nil }
+        let lock = lock(on: item)
+        return Pick(id: first.path, name: item.title, size: item.size, items: item.parts, advice: item.category.advice, lock: { lock }, notes: { [item.category.note] },
+                    removalName: item.title, removalNote: item.category.note, groupNote: "Check the label beside each one before you continue.")
+    }
+
     func pick(_ app: AppFinding) -> Pick {
         let note = "Its data can include documents or settings you made in the app. Untick anything you want to keep."
         let shared = app.sharesData ? " Another copy of this app uses some of the same data, so that data is left alone." : ""
@@ -439,4 +527,19 @@ extension Model {
                     lock: { isProtected ? "You protected \(app.name)" : nil }, notes: { app.reasons + [summary] },
                     removalName: app.name, removalNote: note + shared, groupNote: "Their data can include documents or settings you made in the apps. Untick anything you want to keep. Data that another copy of an app uses is left alone.", app: app)
     }
+}
+
+/// What is under the pointer.
+@MainActor final class Hover: ObservableObject {
+    @Published var place: Place?
+    /// Goes up when something else lights a place.
+    @Published var lights = 0
+}
+
+/// A menu item that simply does something.
+final class ActItem: NSMenuItem {
+    private let act: @MainActor () -> Void
+    init(title: String, act: @escaping @MainActor () -> Void) { self.act = act; super.init(title: title, action: #selector(run), keyEquivalent: ""); target = self }
+    required init(coder: NSCoder) { fatalError("not used") }
+    @objc private func run() { MainActor.assumeIsolated { act() } }
 }

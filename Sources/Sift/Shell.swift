@@ -18,7 +18,7 @@ struct RootView: View {
                     else { PageFrame(model: model, page: model.page).id(model.page) }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity).transition(.opacity)
-                if !model.isHome, model.isScanning || model.isCheckingLanguages { ScanBar(model: model) }
+                if !model.isHome, model.isScanning && !model.isQuiet || model.waiting != nil || model.isCheckingLanguages { ScanBar(model: model) }
                 if let landing = model.landing { LandingBar(model: model, landing: landing).id(landing.id) }
             }
             .disabled(model.isFinding).accessibilityHidden(model.isFinding)
@@ -29,7 +29,7 @@ struct RootView: View {
                     ZStack(alignment: .top) {
                         LinearGradient(colors: [Theme.deep, Theme.depth], startPoint: .top, endPoint: .bottom)
                         WindowHandle().frame(height: Self.bar)
-                        if model.world.isOn { WorldLayer(model: model, world: model.world, monitor: model.monitor, area: slots[.world].map { space[$0] }) }
+                        if model.world.isOn { StageLayer(model: model, world: model.world, hover: model.world.hover, monitor: model.monitor, area: slots[.world].map { space[$0] }) }
                         else { GrainField(spec: spec, area: slots[spec.shape].map { space[$0] }).opacity(model.isHome && model.world.mesh != nil ? 0 : 1).accessibilityHidden(true) }
                     }
                 }
@@ -40,10 +40,16 @@ struct RootView: View {
         .tint(Theme.control)
         .onExitCommand { model.back() }
         .sheet(item: $model.request) { RemovalSheet(model: model, request: $0) }
+        .asks(model, inReview: false)
         .alert(item: $model.notice) { Alert(title: Text($0.title), message: Text($0.message)) }
         .frame(minWidth: 820, minHeight: 540)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            model.refreshDisk()
+            model.refreshDisk(); model.checkTrash()
+        }
+        .onAppear { model.restore() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { note in
+            guard let window = note.object as? NSWindow, window.identifier?.rawValue.contains("main") == true else { return }
+            if window.occlusionState.contains(.visible) { model.watcher.start() } else { model.watcher.stop() }
         }
     }
 }
@@ -122,7 +128,7 @@ struct ScanBar: View {
     var body: some View {
         HStack(spacing: 8) {
             ProgressView().controlSize(.small)
-            Text(model.isScanning ? "Scanning your Mac…" : "Testing apps for unused languages…").foregroundStyle(.secondary)
+            Text(model.waiting != nil ? "Checking the real files before the review…" : model.isScanning ? "Scanning your Mac…" : "Testing apps for unused languages…").foregroundStyle(.secondary)
             Spacer()
             Button("Stop") { if model.isScanning { model.cancel() } else { model.checkLanguages() } }.help("Stop and keep the previous results")
         }
@@ -331,7 +337,7 @@ struct PageFrame: View {
             }
             .padding(.horizontal, 24).padding(.bottom, 14).environment(\.colorScheme, .dark)
             HStack(spacing: 0) {
-            if model.pageHasWorld { WorldPane(model: model, world: model.world).frame(minWidth: 224, idealWidth: 284, maxWidth: 284) }
+            if model.pageHasWorld { WorldPane(model: model, world: model.world, hover: model.world.hover).frame(minWidth: 224, idealWidth: 284, maxWidth: 284) }
             ScrollViewReader { reader in
                 content.frame(maxWidth: .infinity, maxHeight: .infinity)
                     .task(id: model.spot) {
@@ -420,6 +426,7 @@ private struct PageStrip: View {
 private struct WorldPane: View {
     @ObservedObject var model: Model
     @ObservedObject var world: World
+    @ObservedObject var hover: Hover
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Color.clear.grainSlot(.world)

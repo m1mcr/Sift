@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Somewhere the search box can lead. Opening one only shows it. It never runs, changes or removes anything.
 struct Destination: Identifiable {
-    enum Unfold { case nothing, group(String), tool(String), brew(String), settings(String), select(String), deck }
+    enum Unfold { case nothing, group(String), tool(String), brew(String), settings(String), select(String), deck, ask }
     let title: String
     let page: Page
     var detail = ""
@@ -33,6 +33,8 @@ struct Destination: Identifiable {
             Destination(title: "Clean Up, one at a time", page: .cleanup, detail: "Clean Up", words: "keep let go decide cards", unfold: .deck),
             Destination(title: "Leftovers, one at a time", page: .leftovers, detail: "Leftovers", words: "keep let go decide cards", unfold: .deck),
             Destination(title: "Duplicates, one at a time", page: .duplicates, detail: "Duplicates", words: "keep let go decide cards", unfold: .deck),
+            Destination(title: "Is this safe to delete?", page: .overview, detail: "What you have selected", words: "ask claude gemini chatgpt web search ai", unfold: .ask),
+            Destination(title: "Clear saved results", page: .history, detail: "This Mac only", words: "forget last scan privacy", spot: "saved"),
             Destination(title: "Protect an app", page: .apps, detail: "Apps", words: "lock keep safe"),
         ]
         for kind in CleanCategory.allCases { all.append(Destination(title: kind.rawValue, page: .cleanup, detail: "Clean Up", words: kind.note, spot: kind.rawValue, unfold: .group(kind.group.rawValue))) }
@@ -60,13 +62,15 @@ struct Destination: Identifiable {
     }
 
     @MainActor func open(in model: Model) {
+        // This one is about what is on screen, so it stays there.
+        if case .ask = unfold { model.isFinding = false; model.askAboutChoice(); return }
         switch unfold {
         case .nothing: break
         case .group(let name): model.openGroups.insert(name)
         case .tool(let name): model.tools.openTools.insert(name)
         case .brew(let name): model.brew.open.insert(name)
         case .settings(let name): model.tools.settingsPage = name
-        case .select, .deck: break
+        case .select, .deck, .ask: break
         }
         model.open(page, spot: spot)
         // Picking the job shows what it does. Running it stays a separate click.
