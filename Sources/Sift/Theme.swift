@@ -14,7 +14,10 @@ enum Theme {
 
     static let surface = Color(light: 0xEEF2F1, dark: 0x0A181A)
     static let raised = Color(light: 0xF9FBFA, dark: 0x11272B)
-    static let sidebar = Color(light: 0x0E3B40, dark: 0x0A2A2E)
+    /// The petrol behind the top bar, home and the lists of pages.
+    static let deep = Color(light: 0x0E3B40, dark: 0x0A2A2E)
+    /// Behind a selected row.
+    static let picked = Color(light: 0xD3E3E3, dark: 0x1B4146)
     static let line = Color(light: 0xCBD6D4, dark: 0x21403F)
     /// Icons, links and selected tabs.
     static let accent = Color(light: 0x14606A, dark: 0x7CC3C8)
@@ -54,36 +57,61 @@ struct MainButtonStyle: ButtonStyle {
 }
 extension ButtonStyle where Self == MainButtonStyle { static var main: MainButtonStyle { MainButtonStyle() } }
 
+/// A quieter action beside the main one, on petrol.
+struct QuietButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
+    private struct Face: View {
+        let configuration: Configuration
+        @Environment(\.isEnabled) private var isEnabled
+        var body: some View {
+            configuration.label.foregroundStyle(isEnabled ? Theme.grain : Theme.soft.opacity(0.6)).lineLimit(1)
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(.white.opacity(configuration.isPressed ? 0.16 : 0.07), in: RoundedRectangle(cornerRadius: 7)).contentShape(Rectangle())
+        }
+    }
+}
+extension ButtonStyle where Self == QuietButtonStyle { static var quiet: QuietButtonStyle { QuietButtonStyle() } }
+
 extension View {
-    /// The strip under a list, or above one.
+    /// The controls above a list, or the bar under one.
     func strip(top: Bool = false) -> some View {
-        padding(.horizontal, 16).padding(.vertical, 9).background(Theme.raised)
-            .overlay(alignment: top ? .bottom : .top) { Theme.line.frame(height: 1) }
+        padding(.horizontal, 24).padding(.top, top ? 0 : 12).padding(.bottom, top ? 10 : 12)
+            .background(top ? Color.clear : Theme.raised)
+            .overlay(alignment: .top) { if !top { Theme.line.frame(height: 1) } }
+    }
+    /// A row of any list: roomy, without lines, and in Sift's colours when picked.
+    func plainRow(_ isPicked: Bool = false) -> some View {
+        padding(.vertical, 5).environment(\.backgroundProminence, .standard).listRowSeparator(.hidden)
+            .listRowBackground(RoundedRectangle(cornerRadius: 7).fill(isPicked ? Theme.picked : .clear).padding(.horizontal, 6))
     }
 }
 
 extension View {
-    /// Section titles scroll with their list. Floating ones sit on a system grey that belongs to no colour here.
-    func quietHeaders() -> some View { background(HeaderFixer()) }
+    /// Section titles scroll with their list, and rows draw their own highlight, so no system grey or blue shows.
+    func quietList() -> some View { background(ListFixer()).scrollContentBackground(.hidden).environment(\.defaultMinListRowHeight, 34).padding(.horizontal, 8) }
 }
-private struct HeaderFixer: NSViewRepresentable {
+private struct ListFixer: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { Finder() }
     func updateNSView(_ view: NSView, context: Context) {}
     private final class Finder: NSView {
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); fix(tries: 8) }
+        override func layout() { super.layout(); fix(tries: 1) }
+        /// The list can arrive a moment after this view does, and SwiftUI sometimes sets these back.
+        /// Every list in Sift looks like this, so it doesn't matter which one is found.
+        private func fix(tries: Int) {
             DispatchQueue.main.async { [weak self] in
-                var place = self?.superview
-                while let here = place {
-                    if let table = here.firstTable { table.floatsGroupRows = false; return }
-                    place = here.superview
+                guard let content = self?.window?.contentView else { return }
+                for table in content.tables {
+                    if table.floatsGroupRows { table.floatsGroupRows = false }
+                    if table.selectionHighlightStyle != .none { table.selectionHighlightStyle = .none }
                 }
+                if tries > 1 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.fix(tries: tries - 1) } }
             }
         }
     }
 }
 private extension NSView {
-    var firstTable: NSTableView? { self as? NSTableView ?? subviews.lazy.compactMap(\.firstTable).first }
+    var tables: [NSTableView] { (self as? NSTableView).map { [$0] } ?? subviews.flatMap(\.tables) }
 }
 
 /// Sift's mark: a sieve with a few grains dropping through. The app icon draws the same shape.
@@ -152,63 +180,33 @@ struct TabStrip<Item: Hashable>: View {
     }
 }
 
-/// How big something is beside the biggest item in the list, in ten grains.
-struct GrainBar: View {
-    let share: Double
-    var body: some View {
-        Canvas { space, box in
-            let step = box.width / 10, filled = max(1, Int((min(max(share, 0), 1) * 10).rounded()))
-            for i in 0..<10 {
-                let dot = CGRect(x: step * (Double(i) + 0.5) - 2.4, y: box.height / 2 - 2.4, width: 4.8, height: 4.8)
-                space.fill(Path(ellipseIn: dot), with: .color(i < filled ? Theme.accent : Theme.line))
-            }
-        }
-        .frame(width: 74, height: 8).accessibilityHidden(true)
-    }
-}
-
 /// The disk as grains in a sieve. Every number comes from the disk and the last scan.
-struct DiskPanel: View {
+struct DiskGrains: View {
     @ObservedObject var model: Model
     @Environment(\.accessibilityReduceMotion) private var isStill
-    static let columns = 50, rows = 8
+    static let columns = 40, rows = 10
 
     var body: some View {
         let used = max(model.diskTotal - model.diskFree, 0), count = Self.columns * Self.rows
-        let found = model.clean.map { $0.reduce(Int64(0)) { $0 + $1.size } }
+        let found = model.found
         let unit = max(Double(model.diskTotal) / Double(count), 1)
         let usedGrains = min(Int((Double(used) / unit).rounded()), count)
         // Never hide a small find, and never show more than is used.
         let foundGrains = min(found.map { $0 > 0 ? max(1, Int((Double($0) / unit).rounded())) : 0 } ?? 0, usedGrains)
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("\(bytes(model.diskFree)) free").font(Theme.display(32)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.6)
-                    Text("\(bytes(used)) used of \(bytes(model.diskTotal))").monospacedDigit().foregroundStyle(Theme.soft)
-                }
-                Spacer(minLength: 16)
-                if model.isScanning { Text("Scanning…").foregroundStyle(Theme.soft) }
-                else if found == nil { Button("Scan this Mac") { model.scan() }.buttonStyle(.main) }
-                else { Button("Open Clean Up") { model.page = .cleanup }.buttonStyle(.main) }
-            }
+        VStack(alignment: .leading, spacing: 14) {
             Grains(used: usedGrains, found: foundGrains, isSifting: model.isScanning && !isStill)
-            .aspectRatio(CGFloat(Self.columns) / CGFloat(Self.rows), contentMode: .fit)
-            .accessibilityElement()
-            .accessibilityLabel("Disk: \(bytes(used)) used, \(bytes(model.diskFree)) free" + (found.map { ", \(bytes($0)) found by Clean Up" } ?? ""))
+                .aspectRatio(CGFloat(Self.columns) / CGFloat(Self.rows), contentMode: .fit)
+                .accessibilityElement()
+                .accessibilityLabel("Disk: \(bytes(used)) used, \(bytes(model.diskFree)) free" + (found.map { ", \(bytes($0)) found by Clean Up" } ?? ""))
             HStack(spacing: 16) {
                 key("Used", Theme.grain)
-                if let found { key("Found by Clean Up: \(bytes(found))", Theme.citron) }
+                if found != nil { key("Could go", Theme.citron) }
                 key("Free", nil)
                 Spacer(minLength: 0)
                 Text("One grain is about \(bytes(Int64(unit)))")
             }
             .font(.callout).monospacedDigit().foregroundStyle(Theme.soft).lineLimit(1)
-            if found == nil {
-                Text("Scanning changes nothing, and what you clean from the results goes to the Trash first.").font(.callout).foregroundStyle(Theme.soft)
-            }
         }
-        .padding(20).background(Theme.petrol, in: RoundedRectangle(cornerRadius: 14))
-        .environment(\.colorScheme, .dark)
     }
 
     private func key(_ name: String, _ color: Color?) -> some View {
@@ -253,11 +251,11 @@ private final class GrainView: NSView {
     }
 
     private func draw() {
-        let step = bounds.width / CGFloat(DiskPanel.columns), r = step * 0.33, count = DiskPanel.columns * DiskPanel.rows
+        let step = bounds.width / CGFloat(DiskGrains.columns), r = step * 0.33, count = DiskGrains.columns * DiskGrains.rows
         guard step > 0 else { return }
         let empty = CGMutablePath(), pale = kept.map { _ in CGMutablePath() }, citron = loose.map { _ in CGMutablePath() }
         for i in 0..<count {
-            let column = i / DiskPanel.rows, row = i % DiskPanel.rows
+            let column = i / DiskGrains.rows, row = i % DiskGrains.rows
             let dot = CGRect(x: step * (CGFloat(column) + 0.5) - r, y: step * (CGFloat(row) + 0.5) - r, width: r * 2, height: r * 2)
             // Neighbours land in different groups, so they move apart from each other.
             let group = (column * 2 + row * 5 + column / 3) % Self.groups
@@ -269,7 +267,7 @@ private final class GrainView: NSView {
     }
 
     private func move() {
-        let reach = bounds.width / CGFloat(DiskPanel.columns) * 0.14
+        let reach = bounds.width / CGFloat(DiskGrains.columns) * 0.14
         for (index, shape) in zip(kept.indices, kept).map({ ($0, $1) }) + zip(loose.indices, loose).map({ ($0, $1) }) {
             for (axis, period) in [("x", 0.90), ("y", 1.05)] {
                 let path = "transform.translation.\(axis)", now = shape.presentation()?.value(forKeyPath: path) as? CGFloat ?? 0
@@ -285,19 +283,6 @@ private final class GrainView: NSView {
                     shape.add(rest, forKey: axis)
                 }
             }
-        }
-    }
-}
-
-/// A titled group of rows split by hairlines, without a card around them.
-struct Block<Content: View>: View {
-    let title: String
-    @ViewBuilder let content: Content
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(title).font(.headline).padding(.bottom, 8).accessibilityAddTraits(.isHeader)
-            Theme.line.frame(height: 1)
-            content
         }
     }
 }

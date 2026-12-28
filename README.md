@@ -2,7 +2,7 @@
 
 One Mac app for finding what uses your space and removing it: caches, unused apps and their files, leftovers, duplicates, large folders and hidden files.
 
-Scanning changes nothing. Removals go to the Trash after you confirm, and History can put them back. Quick Sweep and Full Sweep bundle the common jobs. Unused languages are tried on a temporary copy of each app first, and any app can be protected with its lock.
+Scanning changes nothing. Removals go to the Trash after you confirm, and History can put them back. Quick Sweep and Full Sweep bundle the common jobs. Unused languages are tried on a temporary copy of each app first, and any app can be protected, so Sift won't clean or remove it.
 
 Every removal passes `SafetyGuard` in `Sources/SiftCore/Removal.swift`.
 
@@ -12,6 +12,15 @@ Every removal passes `SafetyGuard` in `Sources/SiftCore/Removal.swift`.
 
 Without Full Disk Access, Sift skips protected folders and says so. The app is signed locally, so
 macOS may ask you to turn on Full Disk Access again after a rebuild.
+
+## Finding your way
+
+Home shows the disk as grains: used, free, and what Clean Up found. Everything else is in three places: Clear, Look and Tune. History is behind the clock button.
+
+- `Shell.swift`: the window, Home, the lists of pages and each page's heading
+- `FindBox.swift`: the search box (Command-K). It opens pages, settings and jobs, and never runs them.
+- `Views.swift`: the shared list. Selecting rows brings up one bar with the total, any warnings and the actions.
+- `Theme.swift`: colours, type and the grains
 
 ## Signing
 

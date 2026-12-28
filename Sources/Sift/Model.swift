@@ -7,68 +7,24 @@ enum Page: String, CaseIterable, Identifiable {
     case explorer = "Folder Sizes", duplicates = "Duplicates", hidden = "Hidden Files"
     case background = "Background Items", maintenance = "Maintenance", settings = "Mac Settings", find = "Find", tools = "File Tools", info = "System Info", brew = "Homebrew", monitor = "Live Monitor", history = "History"
     var id: String { rawValue }
-    var symbol: String {
-        switch self {
-        case .overview: "gauge.with.dots.needle.33percent"
-        case .cleanup: "sparkles"
-        case .languages: "globe"
-        case .apps: "app.badge"
-        case .leftovers: "shippingbox"
-        case .explorer: "chart.bar.doc.horizontal"
-        case .duplicates: "doc.on.doc"
-        case .hidden: "eye.slash"
-        case .background: "gearshape.2"
-        case .maintenance: "wrench.and.screwdriver"
-        case .settings: "switch.2"
-        case .find: "magnifyingglass"
-        case .tools: "hammer"
-        case .info: "info.circle"
-        case .brew: "mug"
-        case .monitor: "waveform.path.ecg"
-        case .history: "clock.arrow.circlepath"
-        }
-    }
-    /// The name on the tab, where the place already says the rest.
-    var tab: String { self == .apps ? "Installed" : rawValue }
-    var place: Place { Place.allCases.first { $0.pages.contains(self) } ?? .overview }
+    var area: Area? { Area.allCases.first { $0.pages.contains(self) } }
     /// Pages that show the results of the main scan.
-    var usesScan: Bool { [.overview, .cleanup, .apps, .leftovers, .background, .hidden].contains(self) }
+    var usesScan: Bool { [.cleanup, .apps, .leftovers, .background, .hidden].contains(self) }
     var canFilter: Bool { ![.overview, .find, .tools, .info].contains(self) }
-    var showsLabels: Bool { [.explorer, .find, .hidden].contains(self) }
+    var showsLabels: Bool { [.cleanup, .explorer, .find, .hidden, .leftovers].contains(self) }
 }
 
-/// What the sidebar lists. A place with several pages shows them as tabs.
-enum Place: String, CaseIterable, Identifiable {
-    case overview = "Overview", cleanup = "Clean Up", apps = "Apps", duplicates = "Duplicates", brew = "Homebrew"
-    case files = "Files", mac = "This Mac"
-    case maintenance = "Maintenance", settings = "Mac Settings", tools = "File Tools", history = "History"
+/// The three places. Home and History are always on screen, so they belong to none.
+enum Area: String, CaseIterable, Identifiable {
+    case clear = "Clear", look = "Look", tune = "Tune"
     var id: String { rawValue }
     var pages: [Page] {
         switch self {
-        case .overview: [.overview]
-        case .cleanup: [.cleanup]
-        case .apps: [.apps, .leftovers, .languages, .background]
-        case .duplicates: [.duplicates]
-        case .brew: [.brew]
-        case .files: [.explorer, .find, .hidden]
-        case .mac: [.monitor, .info]
-        case .maintenance: [.maintenance]
-        case .settings: [.settings]
-        case .tools: [.tools]
-        case .history: [.history]
+        case .clear: [.cleanup, .apps, .leftovers, .duplicates, .languages, .background]
+        case .look: [.explorer, .find, .hidden, .monitor, .info]
+        case .tune: [.maintenance, .settings, .brew, .tools]
         }
     }
-    var symbol: String {
-        switch self {
-        case .files: "folder"
-        case .mac: "laptopcomputer"
-        default: pages[0].symbol
-        }
-    }
-    static let groups: [(String, [Place])] = [
-        ("", [.overview]), ("Clean", [.cleanup, .apps, .duplicates, .brew]),
-        ("Explore", [.files, .mac]), ("Tools", [.maintenance, .settings, .tools, .history]),
-    ]
 }
 
 /// What the confirmation sheet shows before anything moves.
@@ -87,26 +43,63 @@ struct Notice: Identifiable {
 }
 
 @MainActor final class Model: ObservableObject {
-    @Published var page: Page? = .overview {
-        didSet {
-            guard let page, page != oldValue else { return }
-            lastTab[page.place] = page
-            // A filter left over from another page would hide things without saying so.
-            search = ""
+    /// The page on screen. Overview is the home screen.
+    @Published private(set) var page = Page.overview { didSet { if page != oldValue { leave() } } }
+    /// The place whose list of pages is showing, in front of `page`.
+    @Published private(set) var index: Area?
+    /// The highlighted line in a place's list.
+    @Published var cursor = 0
+    /// Rows picked in the list on screen, by path or name.
+    @Published var selected: Set<String> = []
+    /// Something the search box pointed at, lit up on its page.
+    @Published var spot: String?
+    @Published var openGroups: Set<String> = []
+    @Published var isFinding = false
+    @Published var findText = "" { didSet { findCursor = 0 } }
+    @Published var findCursor = 0
+
+    var isHome: Bool { index == nil && page == .overview }
+
+    func open(_ page: Page, spot: String? = nil) {
+        glide {
+            trail = []; index = nil; isFinding = false
+            self.page = page
+            self.spot = spot
         }
+        if page == .explorer { load(folder) }
     }
-    /// The tab last used in each place, so coming back returns to it.
-    private var lastTab: [Place: Page] = [:]
-    var place: Place? {
-        get { page?.place }
-        set { if let newValue, newValue != page?.place { page = lastTab[newValue] ?? newValue.pages[0] } }
+    func open(_ area: Area) { glide { page = .overview; index = area; cursor = 0; isFinding = false; spot = nil } }
+
+    /// Where Back leads, and nil at home.
+    var backTitle: String? {
+        if index != nil { return "Home" }
+        if page == .explorer, let last = trail.last { return last.page == .explorer ? (last.folder == NSHomeDirectory() ? "Home folder" : (last.folder as NSString).lastPathComponent) : last.page.rawValue }
+        return page == .overview ? nil : page.area?.rawValue ?? "Home"
     }
+    func back() {
+        if isFinding { isFinding = false }
+        else if index != nil { open(.overview) }
+        else if page == .explorer, let last = trail.popLast() {
+            glide { page = last.page }
+            search = ""
+            if last.page == .explorer { load(last.folder) }
+        }
+        else if let area = page.area { open(area); cursor = 0 }
+        else if page != .overview { open(.overview) }
+    }
+
+    /// A short fade between places, and none with Reduce Motion.
+    private func glide(_ change: () -> Void) {
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { change() } else { withAnimation(.snappy(duration: 0.3), change) }
+    }
+    /// A filter or selection left over from another page would act on things out of sight.
+    private func leave() { search = ""; selected = []; spot = nil }
+
     @Published var bloat: BloatReport?
     @Published var hidden: HiddenReport?
     @Published var isScanning = false
     @Published var status = ""
     @Published var showsLabelHelp = false
-    @Published var columns = NavigationSplitViewVisibility.all
     @Published var search = ""
     @Published var hasFullAccess = ScanAccess.detectFullDiskAccess()
     @Published var diskTotal: Int64 = 0
@@ -146,6 +139,7 @@ struct Notice: Identifiable {
     private var measured: [String: [FolderEntry]] = [:]
     private var languageTask: Task<Void, Never>?
     private var folderTask: Task<Void, Never>?
+    private var isStartingLoad = false
     private var duplicateTask: Task<Void, Never>?
     var access: ScanAccess { ScanAccess(fullDiskAccess: hasFullAccess) }
     private var task: Task<Void, Never>?
@@ -187,6 +181,9 @@ struct Notice: Identifiable {
     }
 
     func cancel() { task?.cancel() }
+
+    /// What Clean Up found, and nil before a scan.
+    var found: Int64? { clean.map { $0.reduce(0) { $0 + $1.size } } }
 
     // MARK: Protected apps
 
@@ -281,6 +278,8 @@ struct Notice: Identifiable {
         // An app may have been opened since the scan, and changing its files now could damage them.
         var blocked: [String: String] = [:]
         for item in clean ?? [] { if let app = CleanScanner.appOpenNow(for: item.owner) { for part in item.parts { blocked[part.path] = "Quit \(app) first" } } }
+        // The lists already leave protected apps out. This catches one that gets here some other way.
+        for app in bloat?.apps ?? [] where isProtected(path: app.path, id: app.bundleID) { for path in [app.path] + app.support.map(\.path) { blocked[path] = "You protected \(app.name)" } }
         let picked = current.items.filter { requestChosen.contains($0.path) }
         let items = picked.filter { blocked[$0.path] == nil }
         let refusedOpen = picked.compactMap { item in blocked[item.path].map { (path: item.path, reason: $0) } }
@@ -345,21 +344,29 @@ struct Notice: Identifiable {
             return group.paths.count > 1 ? group : nil
         }
         duplicateChosen.subtract(gone)
+        selected.subtract(gone)
         entries.removeAll { gone.contains($0.path) }
         measured = [:]
         refreshDisk()
     }
 
-    func putBack(_ record: TrashRecord) {
-        if let reason = Remover.putBack(record) {
-            notice = Notice(title: "Could not put it back", message: reason)
-            return
+    func putBack(_ records: [TrashRecord]) {
+        var done: [TrashRecord] = [], failed: [String] = []
+        for record in records {
+            if let reason = Remover.putBack(record) { failed.append((record.original as NSString).lastPathComponent + ": " + reason) } else { done.append(record) }
         }
-        history.removeAll { $0.id == record.id }
+        let ids = Set(done.map(\.id))
+        history.removeAll { ids.contains($0.id) }
+        selected = []
         measured = [:]
         entries = []
-        let problem = saveHistory()
-        notice = Notice(title: "Put back", message: tidy(record.original) + "\nScan again to refresh the lists." + problem)
+        var message = done.isEmpty ? "" : (done.count == 1 ? tidy(done[0].original) : "\(done.count) items are back where they were.") + "\nScan again to refresh the lists."
+        if !failed.isEmpty {
+            message += (message.isEmpty ? "" : "\n\nNot put back:\n") + failed.prefix(8).joined(separator: "\n")
+            if failed.count > 8 { message += "\nand \(failed.count - 8) more" }
+        }
+        if !done.isEmpty { message += saveHistory() }
+        notice = Notice(title: done.isEmpty ? "Could not put it back" : "Put back", message: message)
     }
 
     // MARK: Folder sizes, duplicates and repairs
@@ -368,25 +375,24 @@ struct Notice: Identifiable {
     func browse(_ path: String) {
         let path = Explorer.normal(path)
         guard page != .explorer || path != folder else { return }
-        trail.append((page ?? .overview, folder))
-        page = .explorer
+        trail.append((page, folder))
+        glide { index = nil; page = .explorer }
         search = ""
         load(path)
     }
 
-    func goBack() {
-        guard let last = trail.popLast() else { return }
-        page = last.page
-        search = ""
-        if last.page == .explorer { load(last.folder) }
-    }
-
     func load(_ path: String) {
+        // Opening the page and the page appearing both ask for this, and one measurement is enough. The page can ask
+        // in the middle of this function, before the published values below have changed, so a plain flag stops that.
+        if isStartingLoad || (path == folder && isMeasuring) { return }
+        isStartingLoad = true
+        defer { isStartingLoad = false }
         folderTask?.cancel()
+        isMeasuring = true
+        if path != folder { selected = [] }
         folder = path
         if let known = measured[path] { entries = known; isMeasuring = false; return }
         entries = []
-        isMeasuring = true
         let access = access
         folderTask = Task {
             for await entry in Explorer.entries(of: path, access: access) {
@@ -420,15 +426,34 @@ struct Notice: Identifiable {
         }
     }
 
-    /// Measures something found by search, then asks before removing it.
-    func askMeasured(_ path: String) {
+    /// The one way a list starts a removal. Locked rows are left out here, whatever was selected.
+    func askToRemove(_ picks: [Pick]) {
+        let free = picks.filter { $0.lock() == nil }
+        guard let first = free.first, !isRemoving else { return }
+        let title = free.count == 1 ? "Remove \(first.removalName)?" : "Remove \(free.count) items?"
+        let left = picks.count - free.count
+        let note = (free.count == 1 ? first.removalNote : first.groupNote) + (left == 0 ? "" : left == 1 ? " The locked item you selected is left alone." : " The \(left) locked items you selected are left alone.")
+        if free.allSatisfy({ $0.items != nil }) { ask(title, note: note, items: Self.distinct(free.flatMap { $0.items ?? [] })); return }
         let access = access
         Task {
-            let size = await Task.detached { DiskWalker.size(of: path, access: access) }.value
-            let note = Explanations.describe(path)
-            ask("Remove \((path as NSString).lastPathComponent)?", note: note.text + " " + note.advice.meaning, items: [RemovalItem(path: path, size: size)])
+            let items = await Task.detached { free.map(\.id).map { RemovalItem(path: $0, size: DiskWalker.size(of: $0, access: access)) } }.value
+            ask(title, note: note, items: Self.distinct(items))
         }
     }
+    /// Leaves out repeats, and anything inside a folder that is already going.
+    static func distinct(_ items: [RemovalItem]) -> [RemovalItem] {
+        var seen = Set<String>()
+        let paths = Set(items.map(\.path))
+        return items.filter { item in
+            guard seen.insert(item.path).inserted else { return false }
+            var up = (item.path as NSString).deletingLastPathComponent
+            while up.count > 1 { if paths.contains(up) { return false }; up = (up as NSString).deletingLastPathComponent }
+            return true
+        }
+    }
+
+    /// For lists where one row is picked at a time.
+    var single: Binding<String?> { Binding { self.selected.first } set: { self.selected = $0.map { [$0] } ?? [] } }
 
     func isOn(_ set: ReferenceWritableKeyPath<Model, Set<String>>, _ id: String) -> Binding<Bool> {
         Binding { self[keyPath: set].contains(id) } set: { on in
@@ -446,9 +471,8 @@ struct Notice: Identifiable {
 
     func matches(_ text: String) -> Bool { search.isEmpty || text.localizedCaseInsensitiveContains(search) }
 
-    static func reveal(_ path: String) {
-        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-    }
+    static func reveal(_ path: String) { reveal([path]) }
+    static func reveal(_ paths: [String]) { NSWorkspace.shared.activateFileViewerSelecting(paths.map { URL(fileURLWithPath: $0) }) }
 
     static func copy(_ path: String) {
         NSPasteboard.general.clearContents()
@@ -464,4 +488,24 @@ func bytes(_ size: Int64) -> String { ByteCountFormatter.string(fromByteCount: s
 
 func tidy(_ path: String) -> String {
     (path.replacingOccurrences(of: "/System/Volumes/Data/", with: "/") as NSString).abbreviatingWithTildeInPath
+}
+
+/// One row of a list, and what Sift knows about it. The closures touch the disk, so they run only for rows on screen or selected.
+struct Pick: Identifiable, @unchecked Sendable {
+    let id: String
+    let name: String
+    var size: Int64?
+    /// Nil when it has to be measured first.
+    var items: [RemovalItem]?
+    var advice: Advice?
+    var place: String?
+    var isFolder: () -> Bool = { false }
+    /// Why Sift won't remove it.
+    var lock: () -> String? = { nil }
+    var notes: () -> [String] = { [] }
+    var removalName: String
+    var removalNote: String
+    var groupNote: String
+    var app: AppFinding?
+    var isWarning = false
 }

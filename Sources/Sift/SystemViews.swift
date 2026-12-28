@@ -1,19 +1,35 @@
 import SiftCore
 import SwiftUI
 
+/// One line for each job. Picking one says what it does, what it costs and whether it asks for a password, and only then offers to run it.
 struct MaintenancePage: View {
     @ObservedObject var model: Model
     var body: some View {
-        Form {
-            ForEach(JobGroup.allCases, id: \.self) { group in
-                Section {
-                    ForEach(MaintenanceTask.allCases.filter { $0.group == group && $0.isAvailable && model.matches($0.title) }) { row($0) }
-                } header: {
-                    VStack(alignment: .leading, spacing: 2) { Text(group.rawValue); if !group.note.isEmpty { ListNote(group.note) } }
+        let picked = model.selected.first.flatMap(MaintenanceTask.init(rawValue:))
+        VStack(spacing: 0) {
+            List(selection: model.single) {
+                ForEach(JobGroup.allCases, id: \.self) { group in
+                    let jobs = MaintenanceTask.allCases.filter { $0.group == group && $0.isAvailable && model.matches($0.title) }
+                    if !jobs.isEmpty {
+                        Section {
+                            ForEach(jobs) { job in
+                                HStack(spacing: 10) {
+                                    Text(job.title)
+                                    if job.needsPassword { KeyMark() }
+                                    Spacer()
+                                    if model.runningTask == job { ProgressView().controlSize(.small) }
+                                }
+                                .plainRow(picked == job).id(job.rawValue).tag(job.rawValue)
+                            }
+                        } header: {
+                            HStack(spacing: 8) { Text(group.rawValue); if !group.note.isEmpty { Text(group.note).fontWeight(.regular).foregroundStyle(.secondary) } }
+                        }
+                    }
                 }
             }
+            .quietList()
+            if let job = picked { bar(job) } else { ActionBar(title: "Select a job to see what it does") { EmptyView() } }
         }
-        .formStyle(.grouped)
         .alert(item: $model.jobToConfirm) { job in
             Alert(title: Text(job.title + "?"), message: Text(job.warning ?? ""),
                   primaryButton: job.group == .clean ? .destructive(Text(job == .emptyTrash ? "Empty Trash" : "Continue")) { model.run(job) } : .default(Text("Continue")) { model.run(job) },
@@ -21,17 +37,11 @@ struct MaintenancePage: View {
         }
     }
 
-    private func row(_ job: MaintenanceTask) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(job.title)
-                Text(job.detail).font(.callout).foregroundStyle(.secondary)
-            }
-            Spacer()
-            if job.needsPassword { KeyMark() }
-            if model.runningTask == job { ProgressView().controlSize(.small) }
+    private func bar(_ job: MaintenanceTask) -> some View {
+        ActionBar(title: job.title, lines: [job.detail] + (job.needsPassword ? ["macOS will ask for your password."] : []),
+                  warnings: (job.group == .clean ? [job.group.note] : []) + (job.warning.map { [$0] } ?? []), isBusy: model.runningTask != nil) {
             Button(job.warning == nil ? "Run" : "Run…") { if job.warning == nil { model.run(job) } else { model.jobToConfirm = job } }
-                .disabled(model.runningTask != nil).accessibilityLabel("Run \(job.title)")
+                .buttonStyle(.main).disabled(model.runningTask != nil).accessibilityLabel("Run \(job.title)")
         }
     }
 }
@@ -43,22 +53,21 @@ struct SettingsPage: View {
     var body: some View {
         VStack(spacing: 0) {
             TabStrip(items: MacSettings.pages, current: tools.settingsPage, title: { $0 }) { tools.settingsPage = $0 }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 4)
-            Theme.line.frame(height: 1)
+                .frame(maxWidth: .infinity, alignment: .leading).strip(top: true)
             if tools.stored == nil {
                 ProgressView("Reading your settings").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 let shown = MacSettings.all.filter { model.search.isEmpty ? $0.page == tools.settingsPage : model.matches($0.title) }
                 let sections = shown.map(\.section).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
-                Form {
-                    if model.search.isEmpty, tools.settingsPage == "Security" { ProtectionRows(tools: tools) }
-                    if model.search.isEmpty, tools.settingsPage == "Login" { LoginPictureRow(tools: tools) }
+                List {
+                    if model.search.isEmpty, tools.settingsPage == "Security" { ProtectionRows(tools: tools, spot: model.spot) }
+                    if model.search.isEmpty, tools.settingsPage == "Login" { LoginPictureRow(tools: tools).plainRow(model.spot == "loginPicture").id("loginPicture") }
                     ForEach(sections, id: \.self) { section in
-                        Section(section) { ForEach(shown.filter { $0.section == section }) { SettingRow(tools: tools, setting: $0) } }
+                        Section(section) { ForEach(shown.filter { $0.section == section }) { SettingRow(tools: tools, setting: $0).plainRow(model.spot == $0.id).id($0.id) } }
                     }
-                    if model.search.isEmpty, tools.settingsPage == "Finder" { DiskRows(tools: tools) }
+                    if model.search.isEmpty, tools.settingsPage == "Finder" { DiskRows(tools: tools, isLit: model.spot == "hideDisk") }
                 }
-                .formStyle(.grouped)
+                .quietList()
             }
             if !tools.changed.isEmpty || !tools.needs.isEmpty { footer }
         }
@@ -95,6 +104,7 @@ struct KeyMark: View {
 
 struct ProtectionRows: View {
     @ObservedObject var tools: ToolModel
+    let spot: String?
     var body: some View {
         Section("Protection") {
             ForEach(Protection.allCases) { item in
@@ -107,7 +117,7 @@ struct ProtectionRows: View {
                             .disabled(tools.isProtecting || (item == .blockAll && !isOn && tools.protections[.firewall] == false))
                     } else { Text("Unknown").foregroundStyle(.secondary) }
                 }
-                .padding(.vertical, 3)
+                .plainRow(spot == item.rawValue).id(item.rawValue)
             }
         }
     }
@@ -127,13 +137,14 @@ struct LoginPictureRow: View {
                 if tools.loginPictureChanged { Button("Put Back") { tools.restoreLoginPicture() } }
                 Button("Choose…") { tools.setLoginPicture() }.disabled(!LoginPicture.isAvailable)
             }
-            .disabled(tools.isWorking).padding(.vertical, 3)
+            .disabled(tools.isWorking)
         }
     }
 }
 
 struct DiskRows: View {
     @ObservedObject var tools: ToolModel
+    let isLit: Bool
     var body: some View {
         Section("Hide a whole disk from Finder") {
             ForEach(tools.disks) { disk in
@@ -143,9 +154,9 @@ struct DiskRows: View {
                     Spacer()
                     Toggle("Hide \(disk.name)", isOn: Binding { disk.isHidden } set: { tools.hide(disk, $0) }).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
-                .padding(.vertical, 3)
+                .plainRow(isLit)
             }
-            if tools.disks.isEmpty { Text("Connect a disk to hide it. macOS doesn't allow this for your startup disk, but you can take it off the desktop above.").foregroundStyle(.secondary) }
+            Text(tools.disks.isEmpty ? "Connect a disk to hide it. macOS doesn't allow this for your startup disk, but you can take it off the desktop above." : "The disk keeps working, and its files stay.").foregroundStyle(.secondary).plainRow(isLit && tools.disks.isEmpty).id("hideDisk")
         }
     }
 }
@@ -165,7 +176,6 @@ struct SettingRow: View {
             }
             control.disabled(tools.busy.contains(setting.id))
         }
-        .padding(.vertical, 3)
     }
 
     @ViewBuilder private var control: some View {
@@ -213,10 +223,9 @@ struct FindPage: View {
             }
             .strip(top: true)
             if let results = tools.results, !results.isEmpty {
-                List {
-                    Section(results.count == 500 ? "First 500 results" : "\(results.count) results") { ForEach(results, id: \.self) { row($0) } }
-                }
-                .quietHeaders()
+                PickList(model: model, sections: [PickSection(title: results.count == 500 ? "First 500 results" : "\(results.count) results", picks: results.map { path in
+                    Pick.file(path, name: (path as NSString).lastPathComponent, size: nil, items: nil, isFolder: { DiskItem.isFolder(path) }, place: tidy((path as NSString).deletingLastPathComponent))
+                })])
             } else {
                 EmptyPage(tools.isSearching ? "Searching" : tools.results == nil ? "Find any file" : "Nothing found",
                                        description: Text(tools.searchHidden ? "Looks at every name, so it can take a while. Cloud folders are left out." : "Turn on “Hidden files too” to look in places Spotlight leaves out."))
@@ -225,15 +234,17 @@ struct FindPage: View {
         }
     }
 
-    private func row(_ path: String) -> some View {
-        let refusal = SafetyGuard().refusal(path)
-        return FileRow(model: model, path: path, name: (path as NSString).lastPathComponent, isFolder: DiskItem.isFolder(path),
-                       place: tidy((path as NSString).deletingLastPathComponent), refusal: refusal, remove: refusal != nil ? nil : { model.askMeasured(path) })
-    }
 }
 
 struct FileToolsPage: View {
     @ObservedObject var tools: ToolModel
+    @ObservedObject var model: Model
+
+    /// Every tool here, for the search box too.
+    static let names: [(title: String, words: String)] = [
+        ("Checksum", "check a download verify hash sha256 md5"), ("Hide from Finder", "invisible file folder show again"), ("Tidy ._ files", "dot underscore usb network drive clean"),
+        ("Start, sleep or shut down on a schedule", "power timer wake restart"), ("Terminal manuals", "man command help"), ("Apple's hidden apps", "utilities coreservices open"),
+    ]
 
     static let appleApps: [String] = {
         let folder = "/System/Library/CoreServices/Applications"
@@ -241,28 +252,30 @@ struct FileToolsPage: View {
     }()
 
     var body: some View {
-        Form {
-            Section("Check a download") {
-                line("Checksum", tools.checkFile.map(tidy) ?? "Compare a file with the code its website gives, to be sure it arrived intact.") { Button("Choose File…") { tools.checksum() }.disabled(tools.isWorking) }
+        List {
+            fold(0) {
+                line("Check a download", tools.checkFile.map(tidy) ?? "Compare a file with the code its website gives, to be sure it arrived intact.") { Button("Choose File…") { tools.checksum() }.disabled(tools.isWorking) }
                 if let sums = tools.sums {
                     ForEach(sums.all, id: \.0) { name, value in
-                        LabeledContent(name) { Text(value).font(.caption.monospaced()).textSelection(.enabled) }
+                        HStack { Text(name); Spacer(); Text(value).font(.callout.monospaced()).textSelection(.enabled).lineLimit(1).truncationMode(.middle) }.plainRow()
                     }
-                    TextField("Website's code", text: $tools.expected, prompt: Text("Paste the website's code to compare")).labelsHidden().textFieldStyle(.roundedBorder)
+                    TextField("Website's code", text: $tools.expected, prompt: Text("Paste the website's code to compare")).labelsHidden().textFieldStyle(.roundedBorder).plainRow()
                     let wanted = tools.expected.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                     if !wanted.isEmpty {
                         let match = sums.all.first { $0.1 == wanted }
-                        Label(match.map { "Matches (\($0.0))" } ?? "Doesn't match this file", systemImage: match == nil ? "xmark.circle.fill" : "checkmark.circle.fill").foregroundStyle(match == nil ? .red : .green)
+                        Label(match.map { "Matches (\($0.0))" } ?? "Doesn't match this file", systemImage: match == nil ? "xmark.circle.fill" : "checkmark.circle.fill").foregroundStyle(match == nil ? .red : .green).plainRow()
                     }
                 }
             }
-            Section("Files and folders") {
-                line("Hide from Finder", "It still uses space and works as before.") { Button("File…") { tools.setHidden(true, folder: false) }; Button("Folder…") { tools.setHidden(true, folder: true) } }
+            fold(1) {
+                line("Hide", "It still uses space and works as before.") { Button("File…") { tools.setHidden(true, folder: false) }; Button("Folder…") { tools.setHidden(true, folder: true) } }
                 line("Show again", "For things hidden this way.") { Button("File…") { tools.setHidden(false, folder: false) }; Button("Folder…") { tools.setHidden(false, folder: true) } }
-                line("Tidy ._ files", "Merges the extra files Macs leave on USB and network drives.") { Button("Choose Folder…") { tools.cleanDots() }.disabled(tools.isWorking) }
             }
-            Section("Start, sleep or shut down on a schedule") {
-                Text(tools.schedule ?? "No repeating schedule is set.").foregroundStyle(.secondary)
+            fold(2) {
+                line("Merge them", "Merges the extra files Macs leave on USB and network drives.") { Button("Choose Folder…") { tools.cleanDots() }.disabled(tools.isWorking) }
+            }
+            fold(3) {
+                Text(tools.schedule ?? "No repeating schedule is set.").foregroundStyle(.secondary).plainRow()
                 HStack {
                     Picker("Action", selection: $tools.action) { ForEach(PowerSchedule.actions, id: \.1) { Text($0.0).tag($0.1) } }.labelsHidden().fixedSize()
                     DatePicker("Time", selection: $tools.time, displayedComponents: .hourAndMinute).labelsHidden().fixedSize()
@@ -273,31 +286,40 @@ struct FileToolsPage: View {
                     Button("Set") { tools.setSchedule() }.disabled(tools.days.isEmpty)
                     Button("Remove") { tools.clearSchedule() }.disabled(tools.schedule == nil)
                 }
-                Text("Setting a schedule replaces the current one. macOS will ask for your password.").font(.caption).foregroundStyle(.secondary)
+                .plainRow()
+                HStack(spacing: 8) { KeyMark(); Text("Setting a schedule replaces the current one. macOS will ask for your password.").foregroundStyle(.secondary) }.plainRow()
             }
-            Section("Terminal manuals") {
+            fold(4) {
                 HStack {
                     TextField("Command", text: $tools.manualName, prompt: Text("Command, such as diskutil")).labelsHidden().textFieldStyle(.roundedBorder).onSubmit { tools.openManual() }
                     Button("Open") { tools.openManual() }.disabled(!FileTools.isManualName(tools.manualName.trimmingCharacters(in: .whitespaces)))
                 }
+                .plainRow()
                 if let manual = tools.manual {
-                    ScrollView { Text(manual).font(.caption.monospaced()).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(height: 320)
+                    ScrollView { Text(manual).font(.caption.monospaced()).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(height: 320).plainRow()
                 }
             }
-            Section("Apple's hidden apps") {
+            fold(5) {
                 ForEach(Self.appleApps, id: \.self) { path in
                     HStack {
                         Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable().frame(width: 22, height: 22)
                         Text(((path as NSString).lastPathComponent as NSString).deletingPathExtension)
                         Spacer()
-                        Button("Open") { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+                        Button("Open") { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }.accessibilityLabel("Open " + ((path as NSString).lastPathComponent as NSString).deletingPathExtension)
                     }
+                    .plainRow()
                 }
             }
         }
-        .formStyle(.grouped)
+        .quietList()
         .onAppear { tools.loadSchedule() }
         .alert(item: $tools.problem) { Alert(title: Text($0.title), message: Text($0.message)) }
+    }
+
+    /// One large line for each tool, with its controls folded away until it's opened.
+    private func fold(_ index: Int, @ViewBuilder _ content: () -> some View) -> some View {
+        let title = Self.names[index].title
+        return Fold(title: title, isLit: model.spot == title, open: $tools.openTools, content: content)
     }
 
     private func line(_ title: String, _ detail: String, @ViewBuilder _ buttons: () -> some View) -> some View {
@@ -309,7 +331,27 @@ struct FileToolsPage: View {
             Spacer()
             buttons()
         }
-        .padding(.vertical, 3)
+        .plainRow()
+    }
+}
+
+/// A large title that opens in place.
+struct Fold<Content: View>: View {
+    let title: String
+    var note = ""
+    var isLit = false
+    @Binding var open: Set<String>
+    @ViewBuilder let content: Content
+    var body: some View {
+        let isOpen = open.contains(title)
+        DisclosureGroup(isExpanded: Binding { isOpen } set: { if $0 { open.insert(title) } else { open.remove(title) } }) { content } label: {
+            Button { if isOpen { open.remove(title) } else { open.insert(title) } } label: {
+                HStack(alignment: .firstTextBaseline) { Text(title).font(Theme.display(17)).lineLimit(1).minimumScaleFactor(0.7); Spacer(minLength: 12); Text(note).monospacedDigit().foregroundStyle(.secondary) }
+                    .padding(.vertical, 6).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).accessibilityHint(isOpen ? "Closes this" : "Opens this")
+        }
+        .plainRow(isLit).id(title)
     }
 }
 
@@ -318,23 +360,24 @@ struct InfoPage: View {
     var body: some View {
         Group {
             if let info = tools.info {
-                Form {
+                List {
                     ForEach(info) { section in
                         Section(section.title) {
                             ForEach(section.rows, id: \.0) { name, value in
-                                LabeledContent(name) { Text(value).textSelection(.enabled).foregroundStyle(section.title == "Security" && value == "Off" ? .orange : .secondary) }
+                                HStack { Text(name); Spacer(); Text(value).textSelection(.enabled).foregroundStyle(section.title == "Security" && value == "Off" ? .orange : .secondary) }.plainRow().accessibilityElement(children: .combine)
                             }
                             if section.title == "Security" {
                                 HStack {
-                                    Text("Change the firewall and app checks in Mac Settings, Security.").font(.caption).foregroundStyle(.secondary)
+                                    Text("Change the firewall and app checks in Mac Settings, Security.").foregroundStyle(.secondary)
                                     Spacer()
                                     Button("Open Privacy & Security") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension")!) }
                                 }
+                                .plainRow()
                             }
                         }
                     }
                 }
-                .formStyle(.grouped)
+                .quietList()
             } else { ProgressView("Reading").frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
         .onAppear { tools.loadInfo() }

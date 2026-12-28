@@ -36,6 +36,8 @@ import SwiftUI
     @Published var days = Set(PowerSchedule.days.map(\.1))
     @Published var time = Calendar.current.date(bySettingHour: 23, minute: 0, second: 0, of: Date()) ?? Date()
     @Published var isWorking = false
+    /// Which tools are unfolded.
+    @Published var openTools: Set<String> = []
     // Info
     @Published var info: [InfoSection]?
 

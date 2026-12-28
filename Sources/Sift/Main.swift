@@ -47,8 +47,10 @@ import SwiftUI
 
 struct SiftApp: App {
     @StateObject private var model = Model()
+    /// The same numbers as in 3.3, for the places people reach most.
+    private static let keys: [Page: KeyboardShortcut] = [.cleanup: .init("2"), .apps: .init("3"), .duplicates: .init("4"), .brew: .init("5"), .explorer: .init("6"), .monitor: .init("7"), .maintenance: .init("8"), .settings: .init("9")]
     var body: some Scene {
-        Window("Sift", id: "main") { RootView(model: model) }.defaultSize(width: 980, height: 680)
+        Window("Sift", id: "main") { RootView(model: model) }.windowStyle(.hiddenTitleBar).defaultSize(width: 980, height: 680)
             .commands {
                 CommandMenu("Clean") {
                     Button(model.isScanning ? "Stop Scanning" : "Scan This Mac") { model.isScanning ? model.cancel() : model.scan() }.keyboardShortcut("r")
@@ -56,10 +58,15 @@ struct SiftApp: App {
                     SweepButtons(model: model)
                 }
                 CommandMenu("Go") {
-                    ForEach(Array(Place.allCases.enumerated()), id: \.element) { index, place in
-                        if index < 9 { Button(place.rawValue) { model.place = place }.keyboardShortcut(KeyEquivalent(Character("\(index + 1)"))) }
-                        else { Button(place.rawValue) { model.place = place } }
+                    Button("Find Anything…") { model.findText = ""; model.isFinding.toggle() }.keyboardShortcut("k")
+                    Button("Back") { model.back() }.keyboardShortcut("[")
+                    Divider()
+                    Button("Home") { model.open(.overview) }.keyboardShortcut("1")
+                    ForEach(Area.allCases) { area in
+                        Section(area.rawValue) { ForEach(area.pages) { page in Button(page.rawValue) { model.open(page) }.keyboardShortcut(Self.keys[page]) } }
                     }
+                    Divider()
+                    Button("History") { model.open(.history) }.keyboardShortcut("y")
                 }
             }
     }
