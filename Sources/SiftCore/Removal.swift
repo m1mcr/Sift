@@ -35,7 +35,8 @@ public struct SafetyGuard: Sendable {
     }
 
     /// Returns why `path` must not be removed, or nil when it is allowed.
-    public func refusal(_ path: String) -> String? {
+    /// `isFinal` is for the moment before something moves, when a macOS installer is checked file by file.
+    public func refusal(_ path: String, isFinal: Bool = false) -> String? {
         guard path.hasPrefix("/"), (path as NSString).standardizingPath == path || Self.canonical(path) == path,
               !path.split(separator: "/").contains(".."),
               path.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) || $0 == "\r" })
@@ -48,7 +49,7 @@ public struct SafetyGuard: Sendable {
 
         if parts.dropLast().contains(where: { $0.hasSuffix(".app") }) { return "Changing files inside an app can stop it opening" }
         if real.hasSuffix(".app"), real.hasPrefix("/Applications/") || real.hasPrefix(home + "/Applications/") {
-            return refusalForApp(real)
+            return refusalForApp(real, isFinal)
         }
         guard real.hasPrefix(home + "/") else { return "It is outside your home folder" }
         let inside = real.dropFirst(home.count + 1).split(separator: "/").map(String.init)
@@ -69,10 +70,11 @@ public struct SafetyGuard: Sendable {
         return nil
     }
 
-    private func refusalForApp(_ path: String) -> String? {
+    private func refusalForApp(_ path: String, _ isFinal: Bool) -> String? {
         guard let app = BloatScanner.readApp(path) else { return "It could not be identified" }
         if let id = app.bundleID {
-            if id.hasPrefix("com.apple."), !BloatScanner.optionalApple.contains(id) { return "It is part of macOS" }
+            if MacInstaller.isFamily(id) { if let reason = MacInstaller.refusal(path, id: id, isThorough: isFinal) { return reason } }
+            else if id.hasPrefix("com.apple."), !BloatScanner.optionalApple.contains(id) { return "It is part of macOS" }
             if id == "local.sift.Sift" { return "Sift cannot remove itself" }
         }
         if NSWorkspace.shared.runningApplications.contains(where: { $0.bundleURL?.path == path }) { return "Quit it first" }
@@ -108,7 +110,7 @@ public enum Remover {
     public static func trash(_ items: [RemovalItem], guardedBy safety: SafetyGuard = SafetyGuard()) -> RemovalOutcome {
         var outcome = RemovalOutcome()
         for item in withoutNested(items) {
-            if let reason = safety.refusal(item.path) {
+            if let reason = safety.refusal(item.path, isFinal: true) {
                 outcome.failed.append((item.path, reason))
                 continue
             }

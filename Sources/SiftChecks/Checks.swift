@@ -734,6 +734,75 @@ func savedScansAreOnlyKeptWhole() throws {
     expect(load() == nil && Saved.size(in: folder) == 0 && FileManager.default.fileExists(atPath: folder.path + "/history.json"))
 }
 
+func macInstallersPassOnlyAsThemselves() throws {
+    let home = try fixture([:]); defer { try? FileManager.default.removeItem(atPath: home) }
+    func make(_ name: String, _ id: String?) throws -> String {
+        let path = home + "/Applications/" + name
+        try FileManager.default.createDirectory(atPath: path + "/Contents/MacOS", withIntermediateDirectories: true)
+        if let id { try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": id, "CFBundleExecutable": "x"], format: .xml, options: 0).write(to: URL(fileURLWithPath: path + "/Contents/Info.plist")) }
+        try Data("#!/bin/sh\n".utf8).write(to: URL(fileURLWithPath: path + "/Contents/MacOS/x"))
+        return path
+    }
+    let id = "com.apple.InstallAssistant.macOSSonoma", real = try make("Install macOS Sonoma.app", id)
+    func quiet(_ apples: Bool = true, _ programs: [String] = [], pending: Bool = false) -> MacInstaller.Surroundings { .init(isApples: { _, _, _ in apples }, programs: { programs }, isUpdatePending: { pending }) }
+    expect(MacInstaller.refusal(real, id: id, isThorough: true, in: quiet()) == nil)
+    expect(MacInstaller.refusal(real, id: id, isThorough: true, in: quiet(false)) != nil)
+    expect(MacInstaller.refusal(real, id: id, isThorough: true, in: quiet(true, [real + "/Contents/MacOS/InstallAssistant"])) != nil)
+    expect(MacInstaller.refusal(real, id: id, isThorough: true, in: quiet(true, ["/System/Library/x/osinstallersetupd"])) != nil)
+    expect(MacInstaller.refusal(real, id: id, isThorough: true, in: quiet(true, pending: true)) != nil)
+    // Names that only look like it.
+    for bad in ["com.apple.InstallAssistant", "com.apple.InstallAssistant.", "com.apple.InstallAssistant.a.b", "com.apple.InstallAssistant.x\" or anchor trusted", "com.apple.InstallAssistantX.macOS", "com.apple.installassistant.macOS", "com.apple.Safari", "com.apple.InstallAssistant.mac\u{41E}S", "org.x.com.apple.InstallAssistant.macOS"] {
+        expect(!MacInstaller.isFamily(bad) && MacInstaller.refusal(real, id: bad, isThorough: true, in: quiet()) != nil)
+    }
+    expect(MacInstaller.refusal(try make("Safari.app", id), id: id, isThorough: true, in: quiet()) != nil)
+    let link = home + "/Applications/Install macOS Link.app"
+    try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: real)
+    expect(MacInstaller.refusal(link, id: id, isThorough: true, in: quiet()) != nil)
+    // Through the guard itself: the name is right, but Apple didn't sign it, so it stays.
+    let guarded = SafetyGuard(home: home)
+    for path in [real, link] { expect(guarded.refusal(path) != nil && guarded.refusal(path, isFinal: true) != nil) }
+    expect(Remover.trash([RemovalItem(path: real, size: 1)], guardedBy: guarded).removed.isEmpty && FileManager.default.fileExists(atPath: real))
+    expect(MacInstaller.find(home: home).filter { $0.hasPrefix(home) } .sorted() == [link, home + "/Applications/Safari.app", real].sorted())
+
+    // The signature test, on an app Apple signs that comes with the Command Line Tools: whole, under another name, and altered.
+    // Apps on the sealed system volume don't list their files, so a copy of one of those proves nothing.
+    let versions = "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions", python = "com.apple.python3"
+    let signed = ((try? FileManager.default.contentsOfDirectory(atPath: versions)) ?? []).map { versions + "/" + $0 + "/Resources/Python.app" }.first { FileManager.default.fileExists(atPath: $0) }
+    if let signed {
+        let copy = home + "/Python.app"
+        try FileManager.default.copyItem(atPath: signed, toPath: copy)
+        expect(MacInstaller.isApples(copy, python, true) && MacInstaller.isApples(copy, python, false) && !MacInstaller.isApples(copy, id, false))
+        try Data("x".utf8).write(to: URL(fileURLWithPath: copy + "/Contents/Resources/added.txt"))
+        expect(!MacInstaller.isApples(copy, python, true))
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": id], format: .xml, options: 0).write(to: URL(fileURLWithPath: copy + "/Contents/Info.plist"))
+        expect(!MacInstaller.isApples(copy, id, false) && !MacInstaller.isApples(copy, python, false))
+    } else { print("  skipped: no Apple-signed app to try the signature test on") }
+    // Signed, but not by Apple.
+    let own = home + "/Own.app"
+    try FileManager.default.copyItem(atPath: real, toPath: own)
+    let sign = Process(); sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign"); sign.arguments = ["--force", "--sign", "-", "--identifier", id, own]; sign.standardError = FileHandle.nullDevice
+    try sign.run(); sign.waitUntilExit()
+    expect(!MacInstaller.isApples(own, id, false) && !MacInstaller.isApples(own, id, true))
+    expect(!MacInstaller.programs().isEmpty)
+}
+
+func systemDataAddsUp() async throws {
+    func volume(_ device: String, _ role: String?, _ size: Int64) -> [String: Any] { ["DeviceIdentifier": device, "Roles": role.map { [$0] } ?? [], "CapacityInUse": size] }
+    let plist: [String: Any] = ["Containers": [["CapacityCeiling": 50, "CapacityFree": 10, "Volumes": [volume("disk1s1", "Data", 40)]],
+                                               ["CapacityCeiling": 1000, "CapacityFree": 100, "Volumes": [volume("disk3s1", "System", 100), volume("disk3s5", "Data", 700), volume("disk3s6", "VM", 60), volume("disk3s7", nil, 5)]]]]
+    let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0), volumes = SystemData.volumes(data, holding: "disk3s5")
+    expect(volumes?.used == 900 && volumes?.roles == ["System": 100, "Data": 700, "VM": 60, "Other": 5])
+    expect(SystemData.volumes(data, holding: "disk9s1") == nil && SystemData.volumes(Data("no".utf8), holding: "disk3s5") == nil)
+    let made = SystemData.make(volumes!, ["people": 400, "apps": 100, "logs": 0], snapshots: 2)
+    expect(made.parts.map(\.id) == ["people", "apps", "macos", "swap", "snapshots"] || made.parts.map(\.id) == ["people", "macos", "apps", "swap", "snapshots"])
+    expect(made.explained == 660 && made.unexplained == 240 && made.explained + made.unexplained == made.used)
+    expect(SystemData.make(volumes!, ["people": 5000], snapshots: 0).unexplained == 0)
+    expect(SystemData.snapshots("Snapshots for volume group containing disk /:\ncom.apple.TimeMachine.2026-01-01-000000.local\ncom.apple.os.update-X\n") == 1)
+    // None of the folders is inside another, or it would be counted twice.
+    let paths = SystemData.folders.flatMap(\.paths)
+    for a in paths { for b in paths where a != b { expect(!b.hasPrefix(a + "/")) } }
+}
+
 func aSetAmountPicksTheSafestFirst() {
     let mb: Int64 = 1_000_000
     func item(_ id: String, _ size: Int64, _ advice: Advice = .rebuildable, kind: Mesh.Kind = .junk, detail: String = CleanCategory.caches.rawValue, path: String? = nil, lock: String? = nil) -> Mesh.Item {
@@ -917,7 +986,9 @@ func hugeSizesDoNotOverflow() {
         try changesComeFromRealDays()
         aSetAmountPicksTheSafestFirst()
         growthComparesLikeWithLike()
-        print(failures == 0 ? "All 46 checks passed" : "\(failures) expectations failed")
+        try macInstallersPassOnlyAsThemselves()
+        try await systemDataAddsUp()
+        print(failures == 0 ? "All 48 checks passed" : "\(failures) expectations failed")
         exit(failures == 0 ? 0 : 1)
     }
 }
