@@ -70,7 +70,8 @@ Clean Up, Leftovers and Duplicates can also be gone through one at a time (Comma
 ## Settings, Maintenance, Homebrew and Live Monitor
 
 - **Private data** (`PrivateData.swift`): history, cookies, backups and similar are never selected by default. `Exceptions.swift` lists the only protected paths they may touch.
-- **Maintenance** (`Maintenance.swift`): the "Clean system files" jobs delete for good. Jobs that need a password run a fixed script through macOS's own password window.
+- **Maintenance** (`Maintenance.swift`): most jobs run one at a time. Jobs that need a password run a fixed script through macOS's own password window.
+- **Clean system files** (`SystemClean.swift`): these delete for good. Any number can be chosen and confirmed together. Those that need a password share one window and one fixed script, one failure doesn't stop the rest, and each job says what it removed, going by counts taken before and after.
 - **Mac Settings** (`Tweaks.swift`): Sift stores each setting's earlier value before changing it, so Undo restores it exactly.
 - **Homebrew** (`Homebrew.swift`): everything goes through `brew`. Uninstalling there skips the Trash.
 - **Live Monitor** (`Monitor.swift`): measures every 2 seconds, only while its page is open.

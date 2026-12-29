@@ -12,7 +12,7 @@ func expect(_ ok: Bool, line: Int = #line) {
 
 private let access = ScanAccess(fullDiskAccess: true)
 
-private func fixture(_ files: [String: Int]) throws -> String {
+func fixture(_ files: [String: Int]) throws -> String {
     let raw = FileManager.default.temporaryDirectory.appendingPathComponent("sift-" + UUID().uuidString)
     for (path, size) in files {
         let url = raw.appendingPathComponent(path)
@@ -336,7 +336,7 @@ func permanentJobsStayInTheirFolder() throws {
     expect(FolderViews.reset(home: home) == 2)
     let files = FileManager.default
     expect(files.fileExists(atPath: home + "/a/keep.txt") && files.fileExists(atPath: home + "/p/.git/.DS_Store") && files.fileExists(atPath: home + "/Library/CloudStorage/D/.DS_Store"))
-    expect(Trash.empty(home + "/bin").ok)
+    expect(Trash.clear(home + "/bin").ok)
     expect((try files.contentsOfDirectory(atPath: home + "/bin")).isEmpty && files.fileExists(atPath: home + "/outside/z"))
 }
 
@@ -1034,6 +1034,9 @@ func hugeSizesDoNotOverflow() {
         try await extrasAreCareful()
         try await loginPictureGoesBackExactly()
         try await firefoxKeepsBookmarks()
+        try await cleanJobsAllRunAndTellTheTruth()
+        try await cleanJobsOutsideThePasswordWindow()
+        cleanScriptsAreFixed()
         await diskHidesAndShows()
         sharesNeverCountTwice()
         grainsAddUpAndFit()

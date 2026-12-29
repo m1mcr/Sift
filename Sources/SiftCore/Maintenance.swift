@@ -127,7 +127,7 @@ public enum MaintenanceTask: String, CaseIterable, Identifiable, Sendable {
         default: nil
         }
     }
-    /// The script run after macOS asks for an administrator password. These never contain anything typed or found.
+    /// The script run after macOS asks for an administrator password. The "Clean system files" jobs have theirs in `SystemClean`. These never contain anything typed or found.
     var adminScript: String? {
         switch self {
         case .verifyDisk: "/usr/sbin/diskutil verifyVolume /System/Volumes/Data"
@@ -136,11 +136,6 @@ public enum MaintenanceTask: String, CaseIterable, Identifiable, Sendable {
         case .systemFonts: "/usr/bin/atsutil databases -remove"
         case .icons: "/bin/rm -rf /Library/Caches/com.apple.iconservices.store; /usr/bin/killall Dock"
         case .dns: "/usr/bin/dscacheutil -flushcache; /usr/bin/killall -HUP mDNSResponder"
-        case .systemLogs: "/usr/bin/find /private/var/log -xdev -type f \\( -name '*.gz' -o -name '*.bz2' \\) -delete"
-        case .systemReports: "/usr/bin/find /Library/Logs/DiagnosticReports -xdev -mindepth 1 -type f -delete"
-        case .coreDumps: "/usr/bin/find /cores -xdev -maxdepth 1 -type f -name 'core.*' -delete"
-        case .snapshots: "for d in $(/usr/bin/tmutil listlocalsnapshotdates / | /usr/bin/grep -E '^[0-9-]+$'); do /usr/bin/tmutil deletelocalsnapshots \"$d\" || exit 1; done"
-        case .memory: "/usr/sbin/purge"
         case .spotlightOff: "/usr/bin/mdutil -i off /"
         case .spotlightOn: "/usr/bin/mdutil -i on /"
         case .lidStartOff: "/usr/sbin/nvram BootPreference=%00"
@@ -151,14 +146,13 @@ public enum MaintenanceTask: String, CaseIterable, Identifiable, Sendable {
         default: nil
         }
     }
-    public var needsPassword: Bool { adminScript != nil }
+    public var needsPassword: Bool { adminScript != nil || [.systemLogs, .systemReports, .coreDumps, .snapshots, .memory].contains(self) }
 
     var command: (String, [String])? {
         switch self {
         case .quickLook: ("/usr/bin/qlmanage", ["-r", "cache"])
         case .openWith: ("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister", ["-r", "-domain", "local", "-domain", "user"])
         case .fonts: ("/usr/bin/atsutil", ["databases", "-removeUser"])
-        case .printJobs: ("/usr/bin/cancel", ["-a"])
         case .dock: ("/usr/bin/killall", ["Dock"])
         case .finder: ("/usr/bin/killall", ["Finder"])
         case .menuBar: ("/usr/bin/killall", ["SystemUIServer", "ControlCenter"])
@@ -170,6 +164,8 @@ public enum MaintenanceTask: String, CaseIterable, Identifiable, Sendable {
 
     /// What to say afterwards, and whether it worked.
     public func run() async -> (ok: Bool, message: String) {
+        // These have results of their own, and are run together.
+        if group == .clean { let result = await SystemClean.run([self]).first; return (result?.ok ?? false, result?.message ?? "Nothing to run.") }
         if let adminScript {
             let result = await Command.admin(adminScript, reason: title.prefix(1).lowercased() + title.dropFirst())
             return (result.status == 0, result.problem ?? (self == .verifyDisk ? "No problems found." : self == .textStartOn ? "Restart your Mac to see it. If nothing changes, your Mac's startup security is ignoring it." : title))
@@ -184,9 +180,7 @@ public enum MaintenanceTask: String, CaseIterable, Identifiable, Sendable {
         case .folderViews:
             let count = await Task.detached { FolderViews.reset() }.value
             return (true, "\(count.formatted()) .DS_Store files deleted. Restart Finder to see the change.")
-        case .emptyTrash: return await Task.detached { Trash.empty() }.value
         case .mailIndex: return await MailIndex.reset()
-        case .firefoxHistory: return await FirefoxHistory.clear()
         case .safeMode:
             return (true, "1. Shut down your Mac and wait 10 seconds.\n2. Hold the power button until you see startup options.\n3. Select your disk.\n4. Hold Shift and click Continue in Safe Mode.\n\nRestart as usual to leave safe mode. These steps are for Macs with Apple chips.")
         case .diskPositions:
@@ -234,15 +228,25 @@ enum FolderViews {
 }
 
 public enum Trash {
-    public static func empty(_ folder: String = NSHomeDirectory() + "/.Trash") -> (ok: Bool, message: String) {
-        let files = FileManager.default
-        guard let names = try? files.contentsOfDirectory(atPath: folder) else { return (false, "macOS doesn't let Sift open the Trash. Turn on Full Disk Access, or empty it in Finder.") }
-        var failed: [String] = []
+    static func clear(_ folder: String = NSHomeDirectory() + "/.Trash") -> JobResult {
+        let files = FileManager.default, access = ScanAccess(fullDiskAccess: true)
+        guard let names = try? files.contentsOfDirectory(atPath: folder) else { return JobResult(job: .emptyTrash, outcome: .failed, message: "macOS doesn't let Sift open the Trash. Turn on Full Disk Access, or empty it in Finder.") }
+        var stayed: [String] = [], found = 0, freed: Int64 = 0
         for name in names {
-            do { try files.removeItem(atPath: folder + "/" + name) } catch { if name != ".DS_Store" { failed.append(name) } }
+            let path = folder + "/" + name, size = DiskWalker.size(of: path, access: access), isNote = name == ".DS_Store"
+            if !isNote { found += 1 }
+            do { try files.removeItem(atPath: path); freed += size } catch {
+                // Part of a folder can go before something inside it refuses.
+                freed += max(size - DiskWalker.size(of: path, access: access), 0)
+                if !isNote { stayed.append(name) }
+            }
         }
-        return failed.isEmpty ? (true, "Your Trash is empty.")
-            : (false, "\(names.count - failed.count) removed. These couldn't be, so try emptying the Trash in Finder:\n" + failed.prefix(6).joined(separator: "\n"))
+        let size = ByteCountFormatter.string(fromByteCount: freed, countStyle: .file)
+        if found == 0 { return JobResult(job: .emptyTrash, outcome: .nothing, message: "Your Trash was already empty.") }
+        if stayed.isEmpty { return JobResult(job: .emptyTrash, outcome: .removed, message: "Your Trash is empty. \(found.formatted()) \(found == 1 ? "item" : "items") removed (\(size)).") }
+        let left = "These couldn't be removed, so try emptying the Trash in Finder:\n" + stayed.prefix(6).joined(separator: "\n") + (stayed.count > 6 ? "\nand \(stayed.count - 6) more" : "")
+        return found == stayed.count && freed == 0 ? JobResult(job: .emptyTrash, outcome: .failed, message: "Nothing was removed. " + left)
+            : JobResult(job: .emptyTrash, outcome: .partly, message: "\((found - stayed.count).formatted()) of \(found.formatted()) items removed (\(size)). " + left)
     }
 }
 

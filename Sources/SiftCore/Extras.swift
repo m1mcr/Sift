@@ -171,20 +171,38 @@ public enum FirefoxHistory {
         return lines.joined(separator: ";\n") + ";\nCOMMIT;\nVACUUM;"
     }
 
-    static func clear(home: String = NSHomeDirectory(), backups: String? = nil) async -> (ok: Bool, message: String) {
-        if backups == nil, await CleanScanner.appOpenNow(for: "Firefox") != nil { return (false, "Quit Firefox first, then run this again.") }
-        let tool = "/usr/bin/sqlite3", files = FileManager.default
+    static func clear(home: String = NSHomeDirectory(), backups: String? = nil) async -> JobResult {
+        func result(_ outcome: JobResult.Outcome, _ message: String) -> JobResult { JobResult(job: .firefoxHistory, outcome: outcome, message: message) }
+        if backups == nil, await CleanScanner.appOpenNow(for: "Firefox") != nil { return result(.failed, "Firefox is open, so nothing changed. Quit it, then run this again.") }
+        var visits = 0, cleared = 0, problems: [String] = []
         for path in databases(home) {
-            let folder = backups ?? NSTemporaryDirectory()
-            let copy = folder + "/Firefox history and bookmarks \(UUID().uuidString.prefix(8)).sqlite"
-            if let problem = await Command.run(tool, ["-bail", path, "VACUUM INTO '" + copy.replacingOccurrences(of: "'", with: "''") + "'"]).problem { return (false, "Sift couldn't save a copy first, so nothing changed.\n" + problem) }
-            if backups == nil {
-                do { try files.trashItem(at: URL(fileURLWithPath: copy), resultingItemURL: nil) } catch { try? files.removeItem(atPath: copy); return (false, "Sift couldn't put a copy in the Trash, so nothing changed.") }
+            // Each profile stands alone, so trouble with one doesn't stop the next.
+            switch await clear(path, backups) {
+            case .success(let count): if let count { visits += count; cleared += 1 }
+            case .failure(let problem): problems.append(problem.text)
             }
-            let tables = Set(await Command.run(tool, [path, "SELECT name FROM sqlite_master WHERE type = 'table'"]).output.split(separator: "\n").map(String.init))
-            if let problem = await Command.run(tool, ["-bail", path, script(tables: tables)]).problem { return (false, problem) }
         }
-        return (true, "Your bookmarks are still there. A copy of the old file is in your Trash until you empty it.")
+        let done = "\(visits.formatted()) \(visits == 1 ? "visit" : "visits") forgotten. Your bookmarks are still there. A copy of the old file is in your Trash until you empty it."
+        if problems.isEmpty { return cleared == 0 ? result(.nothing, "There was no history to remove.") : result(.removed, done) }
+        return cleared == 0 ? result(.failed, problems.joined(separator: "\n")) : result(.partly, done + "\nAnother Firefox profile wasn't cleared. " + problems.joined(separator: "\n"))
+    }
+
+    private struct Problem: Error { let text: String }
+    /// How many visits went, or nil if there was nothing to forget.
+    private static func clear(_ path: String, _ backups: String?) async -> Result<Int?, Problem> {
+        let tool = "/usr/bin/sqlite3", files = FileManager.default
+        let counts = await Command.run(tool, ["-bail", path, "SELECT (SELECT count(*) FROM moz_historyvisits), (SELECT count(*) FROM moz_places WHERE visit_count > 0 OR last_visit_date IS NOT NULL OR (foreign_count = 0 AND id NOT IN (SELECT fk FROM moz_bookmarks WHERE fk IS NOT NULL)))"])
+        let numbers = counts.output.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "|").compactMap { Int($0) }
+        guard counts.status == 0, numbers.count == 2 else { return .failure(Problem(text: "Sift couldn't read Firefox's history, so nothing changed. \(counts.problem ?? "")")) }
+        if numbers == [0, 0] { return .success(nil) }
+        let copy = (backups ?? NSTemporaryDirectory()) + "/Firefox history and bookmarks \(UUID().uuidString.prefix(8)).sqlite"
+        if let problem = await Command.run(tool, ["-bail", path, "VACUUM INTO '" + copy.replacingOccurrences(of: "'", with: "''") + "'"]).problem { return .failure(Problem(text: "Sift couldn't save a copy first, so nothing changed. " + problem)) }
+        if backups == nil {
+            do { try files.trashItem(at: URL(fileURLWithPath: copy), resultingItemURL: nil) } catch { try? files.removeItem(atPath: copy); return .failure(Problem(text: "Sift couldn't put a copy in the Trash, so nothing changed.")) }
+        }
+        let tables = Set(await Command.run(tool, [path, "SELECT name FROM sqlite_master WHERE type = 'table'"]).output.split(separator: "\n").map(String.init))
+        if let problem = await Command.run(tool, ["-bail", path, script(tables: tables)]).problem { return .failure(Problem(text: problem)) }
+        return .success(numbers[0])
     }
 }
 

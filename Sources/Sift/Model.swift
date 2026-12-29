@@ -198,6 +198,8 @@ struct Notice: Identifiable {
     @Published var duplicateChosen: Set<String> = []
     @Published var runningTask: MaintenanceTask?
     @Published var jobToConfirm: MaintenanceTask?
+    /// The "Clean system files" jobs being reviewed, run or reported on.
+    @Published var cleanRun: CleanRun?
     let tools = ToolModel()
     let brew = BrewModel()
     let monitor = MonitorModel()
@@ -581,13 +583,28 @@ struct Notice: Identifiable {
     }
 
     func run(_ job: MaintenanceTask) {
-        guard runningTask == nil else { return }
+        guard job.group != .clean else { review([job]); return }
+        guard runningTask == nil, cleanRun == nil else { return }
         runningTask = job
         Task {
             let result = await job.run()
             runningTask = nil
             notice = Notice(title: result.ok ? "Done" : "That didn't work", message: result.message)
-            if job == .emptyTrash { refreshDisk(); checkTrash() }
+        }
+    }
+
+    /// Shows what the chosen "Clean system files" jobs will do. Nothing runs until that is confirmed.
+    func review(_ jobs: [MaintenanceTask]) {
+        let jobs = jobs.filter { $0.group == .clean && $0.isAvailable }
+        guard runningTask == nil, cleanRun == nil, !jobs.isEmpty else { return }
+        cleanRun = CleanRun(jobs)
+    }
+    func start(_ run: CleanRun) {
+        Task {
+            guard await run.start() else { return }
+            selected.subtract(run.jobs.map(\.rawValue))
+            refreshDisk(); checkTrash()
+            NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [.announcement: run.summary, .priority: NSAccessibilityPriorityLevel.high.rawValue])
         }
     }
 
@@ -626,6 +643,20 @@ struct Notice: Identifiable {
         }
     }
 
+    /// One job at a time in most of Maintenance, and picking one clears the ticks of the "Clean system files" jobs. Empty space in the list leaves them alone.
+    var singleJob: Binding<String?> {
+        func isTicked(_ id: String) -> Bool { MaintenanceTask(rawValue: id)?.group == .clean }
+        return Binding { self.selected.first { !isTicked($0) } } set: { id in
+            if let id { self.selected = [id] } else if !self.selected.contains(where: isTicked) { self.selected = [] }
+        }
+    }
+    /// The ticks of the "Clean system files" jobs. What is ticked is what the bar offers to run, so ticking one lets go of any other job.
+    func isTicked(_ jobs: [MaintenanceTask]) -> Binding<Bool> {
+        let ids = Set(jobs.map(\.rawValue)), others = Set(MaintenanceTask.allCases.filter { $0.group != .clean }.map(\.rawValue))
+        return Binding { !ids.isEmpty && ids.isSubset(of: self.selected) } set: { on in
+            self.selected = on ? self.selected.subtracting(others).union(ids) : self.selected.subtracting(ids)
+        }
+    }
     /// For lists where one row is picked at a time.
     var single: Binding<String?> { Binding { self.selected.first } set: { self.selected = $0.map { [$0] } ?? [] } }
 
